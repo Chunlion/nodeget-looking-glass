@@ -35,7 +35,9 @@ for (const [slot, [tag, source]] of Object.entries(slots)) {
   html = html.replace(marker, () => '<' + tag + '>' + source + '</' + tag + '>');
 }
 const digest = (s) => "'sha256-" + createHash('sha256').update(s).digest('base64') + "'";
-const csp = ["default-src 'none'", 'script-src ' + digest(browserScript), 'style-src ' + digest(style),
+const csp = ["default-src 'none'", 'script-src ' + digest(browserScript),
+  "style-src " + digest(style) + " https://fonts.googleapis.com",
+  "font-src 'self' https://fonts.gstatic.com",
   "img-src 'self' data:", "connect-src 'self'", "base-uri 'none'", "form-action 'none'"].join('; ');
 // NodeGet 0.6.0 strips a header CSP. Enforce these directives in the document
 // before loading either inline asset. frame-ancestors must be set by the proxy.

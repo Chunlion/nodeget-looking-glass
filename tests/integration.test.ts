@@ -36,10 +36,15 @@ test('direct URL and iframe entry deliver the same standalone page with a hash-o
   const style = /<style>([\s\S]*?)<\/style>/i.exec(html);
   assert.ok(script && style, 'script and CSS must be inlined in the HTML');
   assert.match(html, /开始诊断/);
-  assert(csp.includes('script-src ' + hash(script[1])) && csp.includes('style-src ' + hash(style[1])));
+  assert(csp.includes('script-src ' + hash(script[1])) && csp.includes('style-src ' + hash(style[1]) + ' https://fonts.googleapis.com'));
+  assert.match(csp, /(?:^|; )font-src 'self' https:\/\/fonts\.gstatic\.com(?:;|$)/);
   assert(!csp.includes('frame-ancestors') && csp.includes("connect-src 'self'"));
   assert(!csp.includes("'unsafe-inline'") && !csp.includes("'unsafe-eval'"));
-  assert(!/<script\s+src\b|<link\s+[^>]*rel=["']stylesheet/i.test(html));
+  assert.match(html, /<link rel="preconnect" href="https:\/\/fonts\.googleapis\.com">/);
+  assert.match(html, /<link rel="preconnect" href="https:\/\/fonts\.gstatic\.com" crossorigin>/);
+  assert.match(html, /<link rel="stylesheet" href="https:\/\/fonts\.googleapis\.com\/css2\?family=Inter:wght@400;500;600;700&family=JetBrains\+Mono:wght@400;500;600&display=swap">/);
+  assert(!/<script\s+src\b/i.test(html));
+  assert.equal([...html.matchAll(/<link\s+[^>]*rel=["']stylesheet["'][^>]*>/gi)].length, 1);
 });
 
 test('HTML inlines the SVG favicon and Worker serves it for /favicon.ico and /favicon.svg', async () => {

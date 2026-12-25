@@ -60,6 +60,8 @@ def test(page, iframe=False):
     def serve(route):
         req = route.request
         uri = urlsplit(req.url)
+        if uri.hostname in ("fonts.googleapis.com", "fonts.gstatic.com"):
+            return route.continue_()
         assert uri.hostname in ("panel.test", "board.test"), req.url
         assert "token=nothing" not in repr([req.url, req.headers, req.post_data])
         if uri.path == "/dashboard":
@@ -180,6 +182,8 @@ if __name__ == "__main__":
         page = browser.new_page()
         def deny_fixture(route):
             uri = urlsplit(route.request.url)
+            if uri.hostname in ("fonts.googleapis.com", "fonts.gstatic.com"):
+                return route.continue_()
             if uri.netloc == 'board.test' and uri.path == '/dashboard':
                 return route.fulfill(content_type='text/html', body='<iframe sandbox="allow-scripts allow-same-origin allow-forms allow-popups" src="'+ORG+LEGACY+FRAGMENT+'"></iframe>')
             assert uri.netloc == 'panel.test' and uri.path.endswith('/index.html') and not uri.query
@@ -194,6 +198,8 @@ if __name__ == "__main__":
         page = browser.new_page()
         def verify_meta(route):
             uri=urlsplit(route.request.url)
+            if uri.hostname in ("fonts.googleapis.com", "fonts.gstatic.com"):
+                return route.continue_()
             assert uri.netloc == 'panel.test' and uri.path == PATH
             if uri.query:
                 assert parse_qs(uri.query).get("api") == ["bootstrap"]

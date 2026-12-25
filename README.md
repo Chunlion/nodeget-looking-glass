@@ -101,7 +101,7 @@ allow_task_type = ["ping", "tcp_ping", "dns", "execute"]
 
 ## 浏览器冒烟测试
 
-可选：先 `npm run build`，再 `python -m pip install playwright`、`playwright install chromium`、`python tests/ui.browser.py`。测试拦截全部请求，使用合成 RPC 数据，不会连接真实节点。
+可选：先 `npm run build`，再 `python -m pip install playwright`、`playwright install chromium`、`python tests/ui.browser.py`。测试拦截面板请求并使用合成 RPC 数据，不会连接真实节点；Google Fonts 样式与字体文件按页面 CSP 放行。
 
 ## 接口依据
 
