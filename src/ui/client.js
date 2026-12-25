@@ -1,0 +1,343 @@
+(() => {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  const el = (name, value, cls) => {
+    const node = document.createElement(name);
+    if (value !== undefined) node.textContent = String(value);
+    if (cls) node.className = cls;
+    return node;
+  };
+  const views = {
+    http: ['HTTP / TLS', 'HTTP / TLS 阶段测速', '分开看 DNS、连接、握手和响应时间。', 'URL 或域名', '例如：https://example.com', 'HTTP'],
+    ping: ['Ping', 'Ping 延迟', '查看每次探测的响应时间、波动和丢包。', '域名或 IP', '例如：1.1.1.1', 'ICMP'],
+    trace: ['路由追踪', 'Traceroute 路由', '逐跳查看 IP、自治系统、运营商和往返延迟。', '域名或 IP', '例如：1.1.1.1', 'TRACE'],
+    tcp: ['TCP 握手', 'TCP 端口握手', '检查从所选节点到目标端口能否建立 TCP 连接。', '主机:端口', '例如：example.com:443 或 [IPv6]:443', 'TCP'],
+    dns: ['多源 DNS', '多源 DNS 对比', '对比不同解析器返回的 IP、TTL 和响应状态。结果不同不等于污染。', '查询域名', '例如：example.com', 'DNS'],
+    carriers: ['全国三网', '全国三网一键连测', '对管理员配置的电信、联通和移动目标进行同批测量。', '', '', 'CARRIERS'],
+  };
+  let mode = 'http', nodes = [], shortcuts = [], passcode = '', active = null, initialized = false, report = null;
+  const drafts = Object.create(null);
+  const bootstrapUrl = new URL(location.href);
+  const fragment = new URLSearchParams(bootstrapUrl.hash.replace(/^#\??/, ''));
+  const selectedNode = fragment.get('node');
+  const theme = fragment.get('theme');
+  if (theme === 'light' || theme === 'dark') document.documentElement.dataset.theme = theme;
+  // A dashboard can append credentials to a fragment. Discard rather than
+  // forwarding or persisting them. Retain only the two display preferences.
+  if ([...fragment.keys()].some((key) => key !== 'node' && key !== 'theme')) {
+    const clean = new URLSearchParams();
+    if (selectedNode) clean.set('node', selectedNode);
+    if (theme === 'light' || theme === 'dark') clean.set('theme', theme);
+    bootstrapUrl.hash = clean.toString() ? '?' + clean : '';
+    try { history.replaceState(null, '', bootstrapUrl); } catch { /* sandboxed frame */ }
+  }
+  bootstrapUrl.search = '';
+  bootstrapUrl.hash = '';
+  const sessionHeaders = () => passcode ? { 'X-LG-Passcode': passcode } : {};
+  async function api(endpoint, data, signal) {
+    const url = new URL(bootstrapUrl);
+    url.searchParams.set('api', endpoint);
+    const headers = sessionHeaders();
+    if (data !== undefined) headers['Content-Type'] = 'application/json';
+    const response = await fetch(url, {
+      method: data === undefined ? 'GET' : 'POST',
+      // Header authentication works even when all third-party cookies are blocked.
+      headers, credentials: 'omit', cache: 'no-store', referrerPolicy: 'no-referrer', redirect: 'error',
+      body: data === undefined ? undefined : JSON.stringify(data), signal,
+    });
+    let payload;
+    try { payload = await response.json(); } catch { throw new Error('主控没有返回 JSON（HTTP ' + response.status + '）。请检查 Worker 路由。'); }
+    if (!response.ok || payload.error) {
+      const error = new Error(typeof payload.error === 'string' ? payload.error : '请求未完成（HTTP ' + response.status + '）。');
+      error.status = response.status;
+      throw error;
+    }
+    return payload;
+  }
+  function status(text = '', error = false) {
+    $('status').className = 'status' + (error ? ' error' : '');
+    $('status').textContent = text;
+  }
+  const enabled = () => initialized && $('nodes').value && !active;
+  function refreshButtons() {
+    $('run').disabled = !enabled();
+    $('stop').hidden = !active;
+  }
+  function resetResults() {
+    report = null; $('copybar').hidden = true; $('copyFallback').hidden = true;
+    $('reportText').value = ''; status();
+    const idle = el('div', undefined, 'idle');
+    const glyph = el('b', '⌁'); glyph.setAttribute('aria-hidden', 'true');
+    idle.append(glyph, el('p', '尚无测量结果。选择节点后开始诊断。'));
+    $('output').replaceChildren(idle);
+  }
+  function stopRun(message) {
+    if (!active) return;
+    const job = active; active = null; clearTimeout(job.timer); job.controller.abort();
+    refreshButtons();
+    if (message) status(message);
+  }
+  function updateNode() {
+    stopRun(); resetResults(); $('nodeName').textContent = nodes.find((x) => x.id === $('nodes').value)?.name || '节点';
+    refreshButtons();
+  }
+  function lock(message) {
+    passcode = ''; $('pass').value = ''; initialized = false; nodes = []; shortcuts = [];
+    $('scope').hidden = true; $('nodes').disabled = true;
+    $('nodes').replaceChildren(new Option('请先解锁', '')); $('nodeName').textContent = '节点';
+    $('presets').replaceChildren(); $('access').hidden = false; $('bootNotice').hidden = !message;
+    $('bootText').textContent = message || ''; $('retry').hidden = true; refreshButtons(); $('pass').focus();
+  }
+  let loadId = 0;
+  async function load() {
+    const id = ++loadId;
+    $('retry').disabled = true; $('access').querySelector('button').disabled = true;
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), 15000);
+    try {
+      const data = await api('bootstrap', undefined, ctl.signal);
+      if (id !== loadId) return;
+      if (!Array.isArray(data.nodes) || !Array.isArray(data.quickTargets)) throw new Error('面板配置格式不正确，未加载节点。');
+      nodes = data.nodes.filter((x) => x && typeof x.id === 'string' && typeof x.name === 'string');
+      shortcuts = data.quickTargets.filter((x) => x && typeof x.target === 'string' && typeof x.label === 'string');
+      $('nodes').replaceChildren(...nodes.map((x) => new Option(x.name, x.id)));
+      if (nodes.some((x) => x.id === selectedNode)) $('nodes').value = selectedNode;
+      if (!nodes.length) $('nodes').append(new Option('没有在线节点', ''));
+      $('nodes').disabled = !nodes.length; initialized = true; $('access').hidden = true;
+      $('scope').textContent = data.publicMode ? '公开模式 · 仅限预设目标' : '口令模式 · 单目标诊断';
+      $('scope').hidden = false;
+      $('retry').hidden = false;
+      $('bootNotice').hidden = nodes.length > 0 && (!selectedNode || nodes.some((x) => x.id === selectedNode));
+      $('bootText').textContent = !nodes.length ? '当前没有可用的在线节点。' : '链接中的节点不在线，已选择可用节点。';
+      updateNode(); drawPresets();
+    } catch (e) {
+      if (id !== loadId) return;
+      if (e.status === 401) lock(passcode ? '口令未通过，请重试。' : '');
+      else {
+        $('bootNotice').hidden = false; $('retry').hidden = false;
+        $('bootText').textContent = e.name === 'AbortError' ? '加载节点超时。' : e.message;
+        initialized = false; $('nodes').disabled = true; refreshButtons();
+      }
+    } finally { clearTimeout(timer); if (id === loadId) { $('access').querySelector('button').disabled = false; $('retry').disabled = false; } }
+  }
+  $('access').addEventListener('submit', (e) => { e.preventDefault(); passcode = $('pass').value; $('pass').value = ''; load(); });
+  $('retry').addEventListener('click', load);
+  $('nodes').addEventListener('change', updateNode);
+  function presetFor(value) {
+    if (mode === 'http') return value;
+    let host = value, port = '';
+    if (/^https?:\/\//i.test(value)) {
+      try { const url = new URL(value); host = url.hostname; port = url.port || (url.protocol === 'http:' ? '80' : '443'); } catch { return ''; }
+    } else if (/^\[[\da-f:.]+\]:\d+$/i.test(value) || /^[^:/]+:\d+$/.test(value)) {
+      const split = value.lastIndexOf(':'); host = value.slice(0, split); port = value.slice(split + 1);
+    }
+    if (mode === 'dns' && (host.includes(':') || /^\d+(?:\.\d+){3}$/.test(host))) return '';
+    if (mode !== 'tcp') return host.replace(/^\[|\]$/g, '');
+    if (host.includes(':') && !host.startsWith('[')) host = '[' + host + ']';
+    return host + ':' + (port || '443');
+  }
+  function drawPresets() {
+    const box = $('presets'); box.replaceChildren();
+    if (mode === 'carriers') return;
+    for (const entry of shortcuts) {
+      const value = presetFor(entry.target); if (!value) continue;
+      const button = el('button', entry.label, 'preset'); button.type = 'button'; button.title = value;
+      button.addEventListener('click', () => { $('target').value = value; $('target').focus(); });
+      box.append(button);
+    }
+    if (box.childElementCount) box.prepend(el('small', '快捷目标'));
+  }
+  function choose(key, first = false) {
+    if (mode === key && !first) return;
+    if (!first) drafts[mode] = $('target').value;
+    stopRun(); mode = key;
+    const [label, title, help, caption, placeholder, code] = views[key];
+    const idx = Object.keys(views).indexOf(key);
+    $('modeCode').textContent = String(idx + 1).padStart(2, '0') + ' / ' + code;
+    $('modeTitle').textContent = title; $('modeHelp').textContent = help;
+    $('targetLabel').textContent = caption; $('target').placeholder = placeholder;
+    $('targetbox').hidden = key === 'carriers'; $('target').required = key !== 'carriers';
+    $('target').value = drafts[key] || ''; $('panel').setAttribute('aria-labelledby', 'tab-' + key);
+    for (const button of $('tabs').children) {
+      const selected = button.id === 'tab-' + key;
+      button.setAttribute('aria-selected', String(selected)); button.tabIndex = selected ? 0 : -1;
+    }
+    drawPresets(); resetResults(); refreshButtons();
+  }
+  Object.keys(views).forEach((key, index, list) => {
+    const b = el('button', undefined, 'tab'); b.id = 'tab-' + key; b.type = 'button';
+    b.setAttribute('role', 'tab'); b.setAttribute('aria-controls', 'panel');
+    const prefix = el('span', String(index + 1).padStart(2, '0')); prefix.setAttribute('aria-hidden', 'true');
+    b.append(prefix, document.createTextNode(views[key][0])); b.addEventListener('click', () => choose(key));
+    b.addEventListener('keydown', (e) => {
+      const destination = { ArrowLeft: (index + list.length - 1) % list.length, ArrowRight: (index + 1) % list.length, Home: 0, End: list.length - 1 }[e.key];
+      if (destination === undefined) return; e.preventDefault(); choose(list[destination]); $('tab-' + list[destination]).focus();
+    });
+    $('tabs').append(b);
+  });
+  const val = (v) => (v === null || v === undefined || v === '' ? '—' : String(v));
+  const num = (v, suffix = '') => typeof v === 'number' && Number.isFinite(v) ? Number(v.toFixed(2)) + suffix : '—';
+  const ms = (v) => num(v, ' ms');
+  const sourceNames = { 'curl':'curl', 'tcp_ping':'原生 TCP Ping', 'dns':'原生 DNS', 'ping':'原生 Ping', 'http_ping':'原生 HTTP Ping',
+    'traceroute':'traceroute', 'nexttrace':'NextTrace', 'mtr':'MTR', 'dig':'dig', 'execute':'Agent 工具' };
+  const knownAsn = ['AS4809','AS9929','AS58807','AS4134','AS4837','AS9002'];
+  const header = (x) => el('p', x, 'note');
+  function addNotes(out, text) { if (text) { out.append(el('p', text, 'callout warn')); report.notes.push(String(text)); } }
+  function metrics(out, pairs) {
+    const box = el('div', undefined, 'metrics');
+    for (const [k,v] of pairs) { const item = el('div', undefined, 'metric'); item.append(el('small', k), el('strong', val(v))); box.append(item); }
+    out.append(box); report.metrics.push(...pairs.map(([k,v]) => [k,val(v)]));
+  }
+  function table(out, cols, rows, cls = '') {
+    const scroll = el('div', undefined, 'scroll'); scroll.tabIndex = 0; scroll.setAttribute('role', 'region'); scroll.setAttribute('aria-label', cols.join('、') + ' 数据表');
+    const t = el('table', undefined, cls); const head = t.createTHead().insertRow();
+    cols.forEach((v) => { const th = el('th', v); th.scope = 'col'; head.append(th); });
+    const body = t.createTBody(), plain = [];
+    rows.forEach((row) => {
+      const tr = body.insertRow(), cells = [];
+      row.forEach((v) => { const cell = tr.insertCell(); if (v instanceof Node) cell.append(v); else cell.textContent = val(v); cells.push(cell.textContent); });
+      plain.push(cells);
+    });
+    scroll.append(t); out.append(scroll); report.tables.push({cols, rows:plain});
+  }
+  function waterfall(out, stages, total) {
+    const summary = []; let offset = 0;
+    for (const [label, duration, independent] of stages) {
+      const row = el('div', undefined, 'stage');
+      const ns = 'http://www.w3.org/2000/svg', svg = document.createElementNS(ns,'svg');
+      svg.setAttribute('viewBox','0 0 100 8'); svg.setAttribute('preserveAspectRatio','none'); svg.setAttribute('aria-hidden','true');
+      const track = document.createElementNS(ns,'line'); track.setAttribute('x2','100'); track.setAttribute('y1','4'); track.setAttribute('y2','4'); svg.append(track);
+      if (Number.isFinite(duration) && duration >= 0 && total > 0) {
+        const start = independent ? 0 : offset;
+        const part = document.createElementNS(ns,'rect'); part.setAttribute('x', String(Math.min(100, 100*start/total)));
+        part.setAttribute('y','1'); part.setAttribute('height','6'); part.setAttribute('width',String(Math.max(0,Math.min(duration,total-start)*100/total)));
+        svg.append(part); if (!independent) offset += duration;
+      }
+      row.append(el('span',label),svg,el('span',ms(duration))); out.append(row); summary.push([label,ms(duration)]);
+    }
+    report.tables.push({cols:['阶段','耗时'],rows:summary});
+  }
+  function asnCell(hop) {
+    if (!hop.asn) return val(hop.operator);
+    const wrap = el('span'); const i = knownAsn.indexOf(hop.asn), label = hop.badge?.label;
+    const badge = el('span', hop.asn + (label && label !== hop.asn ? ' · ' + label : ''), 'tag'+(i === -1 ? '' : ' c'+i));
+    wrap.append(badge); if (hop.operator && hop.operator !== label) wrap.append(document.createTextNode(' ' + hop.operator)); return wrap;
+  }
+  function render(result, context) {
+    if (!result || result.mode !== context.mode) throw new Error('主控返回了不匹配的诊断结果。');
+    const out = $('output'); out.replaceChildren();
+    report = {name:views[result.mode][1], node:context.node, target:result.target || context.target || '预设三网目标',
+      time:new Date().toISOString(), source:sourceNames[result.source] || val(result.source), notes:[],metrics:[],tables:[]};
+    const meta = el('div', undefined, 'resultmeta');
+    for (const x of [report.node,report.target,report.source,new Date(report.time).toLocaleTimeString()]) meta.append(el('span', x));
+    out.append(meta); addNotes(out,result.notice);
+    switch (result.mode) {
+      case 'http': {
+        if (result.source === 'tcp_ping') {
+          metrics(out,[['TCP 握手',ms(result.tcpMs)],['HTTP 响应','未测量']]); break;
+        }
+        metrics(out,[['状态码',val(result.status)],['协议版本',val(result.version)],['解析 IP',val(result.ip)],
+          ['首字节 TTFB',ms(result.ttfbMs)],['总耗时',ms(result.totalMs)]]);
+        if ([result.dnsMs,result.tcpMs,result.tlsMs,result.waitMs,result.transferMs].some(Number.isFinite)) {
+          out.append(header('DNS 单独测量，不计入下方 HTTP 时间轴。TTFB 为累计耗时。'));
+          waterfall(out,[['DNS 单测',result.dnsMs,true],['TCP',result.tcpMs],['TLS',result.tlsMs],['等首字节',result.waitMs],['响应传输',result.transferMs]],result.totalMs);
+        }
+        break;
+      }
+      case 'ping': {
+        metrics(out,[['最小',ms(result.minMs)],['平均',ms(result.avgMs)],['最大',ms(result.maxMs)],['抖动',ms(result.jitterMs)],
+          ['丢包',num(result.lossPct,'%')],['回包 / 发包',num(result.received)+' / '+num(result.sent)]]);
+        if (Array.isArray(result.samples) && result.samples.length)
+          table(out,['探测序号','响应','往返延迟'],result.samples.map((v,i)=>[i+1, v === null ? '无应答':'应答',ms(v)]));
+        else addNotes(out,'当前结果没有逐包数据。');
+        break;
+      }
+      case 'trace': {
+        const hops = Array.isArray(result.hops) ? result.hops : [];
+        if (!hops.length) addNotes(out,'本次路由没有返回跳点。');
+        else table(out,['TTL','跳点 IP','自治系统与运营商 (ASN)','归属地','RTT 延迟'],hops.map((h)=>[
+          h.ttl,h.ip || '*',asnCell(h),h.location,(h.rtts?.length ? h.rtts.map(ms).join(' / ') : ms(h.avgMs))]), 'routes');
+        if (hops.some((h)=>h.asn === 'AS4809')) out.append(header('AS4809 表示经过 CN2，单个 ASN 不能证明该线路是 GIA。'));
+        break;
+      }
+      case 'tcp':
+        metrics(out,[['握手状态',result.connected === true ? '已连接' : result.connected === false ? '未连接' : '未报告'],['握手延迟',ms(result.latencyMs)]]); break;
+      case 'dns': {
+        const sources = Array.isArray(result.sources) ? result.sources : [];
+        metrics(out,[['解析源数量',sources.length],['跨源一致性',result.consistent === true ? '一致' : result.consistent === false ? '有差异' : '不能比较']]);
+        addNotes(out,result.note);
+        const rows = [];
+        for (const resolver of sources) {
+          if (!Array.isArray(resolver.answers) || !resolver.answers.length) rows.push([resolver.resolver,resolver.status,'—','无记录','—']);
+          else for (const a of resolver.answers) rows.push([resolver.resolver,resolver.status,a.type,a.value,num(a.ttl,' s')]);
+        }
+        if (rows.length) table(out,['解析源','状态','类型','解析结果','TTL'],rows);
+        break;
+      }
+      case 'carriers': {
+        const data = Array.isArray(result.rows) ? result.rows : [];
+        if (!data.length) addNotes(out,'未返回三网测量结果。');
+        else table(out,['城市 / 运营商','目标','平均延迟','丢包率','主干 ASN（按跳序）','备注'],data.map((r)=>[
+          r.label,r.target,ms(r.avgMs),num(r.lossPercent,'%'),(r.asns || []).join(' → ') || '未取得',r.notice]),'routes');
+        break;
+      }
+    }
+    $('copybar').hidden = false; $('copyFallback').hidden = true; status('诊断已完成。');
+  }
+  $('runForm').addEventListener('submit',async(e)=>{
+    e.preventDefault(); if (!enabled()) return;
+    const target = mode === 'carriers' ? '' : $('target').value.trim();
+    if (mode !== 'carriers' && !target) { $('target').focus(); return; }
+    const node = $('nodes').value, key = mode;
+    resetResults(); $('output').replaceChildren(); status('正在从所选节点测量，请稍候…');
+    const job = {controller:new AbortController(),timer:null};
+    job.timer = setTimeout(()=> { if (active === job) { stopRun(); status('等待诊断结果超时。节点上的任务可能仍在结束，请稍后重试。',true); } },180000);
+    active = job; refreshButtons();
+    try {
+      const request = key === 'carriers' ? {node,mode:key} : {node,mode:key,target};
+      const response = await api('run', request, job.controller.signal);
+      if (active === job) render(response.result,{mode:key,target,node:nodes.find(n=>n.id===node)?.name || node});
+    } catch (e) {
+      if (active === job) {
+        report = null; $('copybar').hidden = true; $('output').replaceChildren();
+        if (e.status === 401) lock('口令已失效，请重新解锁。');
+        status(e.message || '未能完成诊断。',true);
+      }
+    } finally { clearTimeout(job.timer); if (active === job) { active = null; refreshButtons(); } }
+  });
+  $('stop').addEventListener('click',()=>stopRun('已停止等待。已下发的 Agent 任务不会被此操作撤销。'));
+  function serialize(md) {
+    const clean = (x) => String(x).replace(/[\r\n\t]/g,' ');
+    const escape = (x) => {
+      const plain = clean(x); return md ? plain.replace(/[\\`*_{}\[\]<>|!~]/g,(c)=>'\\'+c) : plain;
+    };
+    const lines = [(md ? '## ':'') + 'NodeGet Looking Glass · ' + escape(report.name),''];
+    for (const [k,v] of [['节点',report.node],['目标',report.target],['来源',report.source],['时间 UTC',report.time],...report.metrics])
+      lines.push((md ? '- ':'') + k + '：' + escape(v));
+    for (const n of report.notes) lines.push('提示：'+escape(n));
+    for (const {cols, rows} of report.tables) {
+      lines.push('');
+      if (md) {
+        lines.push('| '+cols.map(escape).join(' | ')+' |','| '+cols.map(()=>'---').join(' | ')+' |');
+        for (const row of rows) lines.push('| '+row.map(escape).join(' | ')+' |');
+      } else {
+        lines.push(cols.join('\t')); for (const row of rows) lines.push(row.map(clean).join('\t'));
+      }
+    }
+    return lines.join('\n');
+  }
+  $('copy').addEventListener('click',async()=>{
+    if (!report) return;
+    const snapshot = report, text = serialize($('format').value === 'md');
+    try {
+      if (!navigator.clipboard) throw new Error('no clipboard');
+      await navigator.clipboard.writeText(text);
+      if (snapshot === report) status('诊断报告已复制。');
+    } catch {
+      if (snapshot !== report) return;
+      $('copyFallback').hidden = false; $('reportText').value = text; $('reportText').focus(); $('reportText').select();
+      status('请复制下方已选中的报告。');
+    }
+  });
+  choose('http',true); load();
+})();

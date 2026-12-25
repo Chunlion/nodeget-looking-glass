@@ -1,0 +1,1544 @@
+// src/validators.ts
+var TargetError = class extends Error {
+  status = 400;
+};
+function invalid(message = "请输入有效的公网 IP 或完整域名。") {
+  throw new TargetError(message);
+}
+var RESOLVERS = Object.freeze(["1.1.1.1", "8.8.8.8", "9.9.9.9", "223.5.5.5", "119.29.29.29"]);
+function octets(s) {
+  const parts = s.split(".");
+  if (parts.length !== 4 || parts.some((p) => !/^(?:0|[1-9][0-9]{0,2})$/.test(p) || +p > 255)) return null;
+  return parts.map(Number);
+}
+function ipv6(s) {
+  if (!s.includes(":") || s.length > 45 || /[^0-9a-f:.]/i.test(s)) return null;
+  if (s.includes(".")) {
+    const cut = s.lastIndexOf(":"), v4 = octets(s.slice(cut + 1));
+    if (!v4) return null;
+    s = s.slice(0, cut + 1) + (v4[0] * 256 + v4[1]).toString(16) + ":" + (v4[2] * 256 + v4[3]).toString(16);
+  }
+  const halves = s.split("::");
+  if (halves.length > 2) return null;
+  const left = halves[0] ? halves[0].split(":") : [];
+  const right = halves[1] ? halves[1].split(":") : [];
+  const count = left.length + right.length;
+  if (halves.length === 2 ? count >= 8 : count !== 8) return null;
+  if ([...left, ...right].some((p) => !/^[0-9a-f]{1,4}$/i.test(p))) return null;
+  return [...left.map((p) => parseInt(p, 16)), ...Array(8 - count).fill(0), ...right.map((p) => parseInt(p, 16))];
+}
+function compressed(w) {
+  let best = -1, size = 1;
+  for (let i = 0; i < 8; ) {
+    if (w[i] !== 0) {
+      i++;
+      continue;
+    }
+    const a = i;
+    while (i < 8 && w[i] === 0) i++;
+    if (i - a > size) {
+      best = a;
+      size = i - a;
+    }
+  }
+  const h = w.map((n) => n.toString(16));
+  return best < 0 ? h.join(":") : h.slice(0, best).join(":") + "::" + h.slice(best + size).join(":");
+}
+function canonicalPeer(s) {
+  if (typeof s !== "string" || s.length > 45) return null;
+  const v4 = octets(s);
+  if (v4) return v4.join(".");
+  const v6 = ipv6(s);
+  if (!v6) return null;
+  if (v6.slice(0, 5).every((n) => n === 0) && v6[5] === 65535)
+    return [v6[6] >>> 8, v6[6] & 255, v6[7] >>> 8, v6[7] & 255].join(".");
+  return compressed(v6);
+}
+function public4(s) {
+  const p = octets(s);
+  if (!p) return false;
+  const [a, b, c] = p;
+  return !(a === 0 || a === 10 || a === 127 || a >= 224 || a === 100 && b >= 64 && b <= 127 || a === 169 && b === 254 || a === 172 && b >= 16 && b <= 31 || a === 192 && (b === 168 || b === 0 && (c === 0 || c === 2) || b === 31 && c === 196 || b === 52 && c === 193 || b === 88 && c === 99 || b === 175 && c === 48) || a === 198 && (b === 18 || b === 19 || b === 51 && c === 100) || a === 203 && b === 0 && c === 113 || s === "168.63.129.16");
+}
+function public6(s) {
+  const w = ipv6(s);
+  if (!w || w[0] < 8192 || w[0] >= 16384) return false;
+  return !(w[0] === 8193 && (w[1] <= 511 || w[1] === 3512) || w[0] === 8194 || w[0] === 9760 && w[1] === 79 && w[2] === 32768 || w[0] === 16382 || w[0] === 16383 && w[1] < 4096 || (w[4] === 0 || w[4] === 512) && w[5] === 24318);
+}
+function isPublicIP(s) {
+  return typeof s === "string" && s.length <= 45 && (s.includes(":") ? public6(s) : public4(s));
+}
+var specialDomain = /(?:^|\.)(?:localhost|local|localdomain|internal|intranet|lan|home|corp|arpa|test|invalid|example|onion|alt)$/i;
+function asDomain(raw) {
+  if (typeof raw !== "string" || raw.length > 253 || raw.length < 3 || !/^[A-Za-z0-9.-]+$/.test(raw)) invalid();
+  const host = raw.toLowerCase(), fields = host.split(".");
+  if (fields.length < 2 || fields.some((p) => !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(p)) || !/^[a-z](?:[a-z0-9-]*[a-z0-9])?$/.test(fields[fields.length - 1]) || specialDomain.test(host)) invalid();
+  return host;
+}
+function normalizeHost(raw) {
+  if (typeof raw !== "string" || raw.length > 253) invalid();
+  if (isPublicIP(raw)) return canonicalPeer(raw);
+  if (raw.includes(":") || octets(raw) || /^(?:(?:0x[0-9a-f]+|[0-9]+)\.)*(?:0x[0-9a-f]+|[0-9]+)$/i.test(raw)) invalid();
+  return asDomain(raw);
+}
+function parseAuthority(raw) {
+  const r = /^(?:\[([a-fA-F0-9:]+)\]|([a-zA-Z0-9.-]+))(?::([1-9][0-9]{0,4}))?$/.exec(raw);
+  if (!r || r[1] && !r[1].includes(":")) invalid();
+  const host = normalizeHost(r[1] || r[2]), p = r[3] === void 0 ? void 0 : Number(r[3]);
+  if (p !== void 0 && p > 65535) invalid("端口必须是 1–65535 的单个数字。");
+  return p === void 0 ? { host } : { host, port: p };
+}
+function parseHostPort(raw) {
+  if (typeof raw !== "string" || raw.length > 270 || /\s/.test(raw)) invalid();
+  const { host, port } = parseAuthority(raw);
+  if (port === void 0) invalid("请输入 host:port；IPv6 用 [地址]:端口。");
+  return { host, port };
+}
+function parseHttpTarget(raw) {
+  if (typeof raw !== "string" || !raw || raw.length > 2048 || !/^[\x21-\x7e]+$/.test(raw)) invalid();
+  if (isPublicIP(raw) && raw.includes(":")) raw = "[" + raw + "]";
+  const m = /^(?:(https?):\/\/)?([^/?#]+)([/?][A-Za-z0-9._~%:/?=+,-]*)?$/i.exec(raw);
+  if (!m) invalid("仅支持 HTTP/HTTPS；不接受用户凭据、片段或特殊字符。");
+  const scheme = (m[1] || "https").toLowerCase();
+  const target = parseAuthority(m[2]), port = target.port ?? (scheme === "https" ? 443 : 80);
+  const suffix = m[3] || "/";
+  if (/%(?![\da-f]{2})/i.test(suffix) || /%(?:0[\da-f]|1[\da-f]|7f)/i.test(suffix)) invalid();
+  const host = target.host, netloc = host.includes(":") ? "[" + host + "]" : host;
+  const url = scheme + "://" + netloc + (target.port !== void 0 ? ":" + port : "") + (suffix.startsWith("?") ? "/" : "") + suffix;
+  return { url, host, port, scheme };
+}
+async function fixedLookup(host, signal) {
+  const query = async (type) => {
+    const url = "https://cloudflare-dns.com/dns-query?name=" + encodeURIComponent(host) + ".&type=" + type;
+    const r = await fetch(url, { headers: { accept: "application/dns-json" }, redirect: "error", signal });
+    if (!r.ok || r.redirected) invalid("公共 DNS 查询失败，未下发探测。");
+    const text = await r.text();
+    if (text.length > 32768) invalid("DNS 答案过大。");
+    const body2 = JSON.parse(text);
+    if (body2.Status !== 0 || body2.TC || body2.Answer !== void 0 && !Array.isArray(body2.Answer)) invalid("DNS 查询不完整，未下发探测。");
+    const rows = body2.Answer ?? [];
+    if (rows.length > 64) invalid();
+    const out = [];
+    for (const rr of rows) {
+      if (rr.type === 5) asDomain(String(rr.data ?? "").replace(/\.$/, ""));
+      if (rr.type !== 1 && rr.type !== 28) continue;
+      if (typeof rr.data !== "string" || (rr.type === 1 ? !octets(rr.data) : !ipv6(rr.data))) invalid();
+      out.push(rr.data);
+    }
+    return out;
+  };
+  return (await Promise.all([query("A"), query("AAAA")])).flat();
+}
+async function resolvePublic(raw, lookup = fixedLookup) {
+  const host = normalizeHost(raw);
+  if (isPublicIP(host)) return host;
+  const controller = typeof AbortController === "function" ? new AbortController() : void 0;
+  let timer;
+  try {
+    const query = lookup === fixedLookup ? fixedLookup(host, controller?.signal) : lookup(host);
+    const answer = await Promise.race([query, new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new TargetError("DNS 超时，未下发探测。")), 5e3);
+    })]);
+    if (!Array.isArray(answer) || answer.length === 0 || answer.length > 128 || !answer.every(isPublicIP)) invalid("DNS 未返回纯公网地址；已阻止探测。");
+    return canonicalPeer(answer[0]);
+  } catch (e) {
+    if (e instanceof TargetError) throw e;
+    return invalid("公共 DNS 查询失败，未下发探测。");
+  } finally {
+    if (timer !== void 0) clearTimeout(timer);
+    controller?.abort();
+  }
+}
+
+// src/nodeget.ts
+var messages = {
+  CONFIG: "检查 NodeGet Worker 环境配置。",
+  TARGET_DENIED: "目标、节点或任务类型未获允许。",
+  RPC_DENIED: "NodeGet Token 缺少此次操作所需的权限。",
+  RPC_ERROR: "NodeGet 调用失败。",
+  BAD_RESPONSE: "NodeGet 返回了不符合接口规范的数据。",
+  NODE_OFFLINE: "节点未连接任务通道。",
+  QUEUE_FULL: "节点任务队列已满，请稍后再试。",
+  NATIVE_DISABLED: "节点未允许此原生诊断任务。",
+  EXECUTE_DISABLED: "当前 Token 或节点未允许执行命令。",
+  TOOL_MISSING: "节点找不到所需的诊断工具。",
+  TOOL_UNAVAILABLE: "节点无法启动诊断工具，请检查是否已安装及可执行。",
+  TOOL_FAILED: "诊断工具退出异常。",
+  DATA_TRUNCATED: "节点截断了诊断输出，未作为完整报告展示。",
+  PROBE_FAILED: "探测超时、被拒绝或目标不可达。",
+  TASK_FAILED: "节点未能完成这项任务。",
+  TIMEOUT: "等待节点结果超时；已下发的任务不会被重复提交。"
+};
+var NodeGetError = class extends Error {
+  code;
+  constructor(code) {
+    super(messages[code]);
+    this.name = "NodeGetError";
+    this.code = code;
+  }
+};
+function fail(code) {
+  throw new NodeGetError(code);
+}
+var record = (o) => !!o && typeof o === "object" && !Array.isArray(o);
+var numeric = (n) => typeof n === "number" && Number.isFinite(n) && n >= 0;
+var uuid = (s) => typeof s === "string" && /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(s);
+function listConfig(raw) {
+  if (raw === void 0 || raw === "") return null;
+  if (typeof raw !== "string") return fail("CONFIG");
+  let a;
+  try {
+    a = raw.trim().startsWith("[") ? JSON.parse(raw) : raw.split(",").map((s) => s.trim());
+  } catch {
+    return fail("CONFIG");
+  }
+  if (!Array.isArray(a) || !a.length || !a.every(uuid)) return fail("CONFIG");
+  return new Set(a.map((s) => s.toLowerCase()));
+}
+var clock = { now: () => Date.now(), sleep: (ms2) => new Promise((r) => setTimeout(r, ms2)) };
+function rpcFailure(obj) {
+  const code = obj.code ?? obj.error_id;
+  const text = String(obj.message ?? obj.error_message ?? "").slice(0, 2e3);
+  if (code === 102 || /permission denied|insufficient permissions/i.test(text)) return fail("RPC_DENIED");
+  if (/task queue is full/i.test(text)) return fail("QUEUE_FULL");
+  if (/not connected/i.test(text)) return fail("NODE_OFFLINE");
+  return fail("RPC_ERROR");
+}
+function failure(k, error) {
+  const msg = typeof error === "string" ? error.slice(0, 4096) : "";
+  if (/task not allowed/i.test(msg)) return fail(k === "execute" ? "EXECUTE_DISABLED" : "NATIVE_DISABLED");
+  if (k === "execute") {
+    if (/allow_execute.*(?:disabled|false)/i.test(msg)) return fail("EXECUTE_DISABLED");
+    if (/command execution failed/i.test(msg)) return fail("TOOL_UNAVAILABLE");
+    if (/no such file or directory|executable file not found/i.test(msg)) return fail("TOOL_MISSING");
+  }
+  if ((k === "ping" || k === "tcp_ping") && !/task pool|pool.*timeout|task timed out|queue|resolving host|permission/i.test(msg) && /network is unreachable|host is unreachable|host unreachable|destination unreachable|no route to host|connection refused|tcp ping timeout|request timeout|request timed out|timeout\s*(?:\{|$)|timed out\s*$/i.test(msg))
+    return fail("PROBE_FAILED");
+  return fail("TASK_FAILED");
+}
+function unpack(k, raw) {
+  if (!record(raw) || !Object.hasOwn(raw, k)) return fail("BAD_RESPONSE");
+  const v = raw[k];
+  if (k === "execute") {
+    if (typeof v !== "string") return fail("BAD_RESPONSE");
+    if (v.length > 256 * 1024 || /\[\.\.\. Output truncated, \d+ bytes omitted/i.test(v)) return fail("DATA_TRUNCATED");
+    if (/\n\[Process exited with code -?\d+\]\s*$/.test(v)) return fail("TOOL_FAILED");
+    return v;
+  }
+  if (k === "dns") {
+    if (!Array.isArray(v) || v.length > 256) return fail("BAD_RESPONSE");
+    return v.map((d) => {
+      if (!record(d) || !["a", "aaaa"].includes(String(d.record_type)) || !numeric(d.time) || typeof d.data !== "string" || d.data.length > 253) return fail("BAD_RESPONSE");
+      return { record_type: String(d.record_type), time: d.time, data: d.data };
+    });
+  }
+  if (!numeric(v)) return fail("BAD_RESPONSE");
+  return v;
+}
+var names = ["ping", "tcp_ping", "http_ping", "dns", "execute"];
+var tools = ["curl", "nexttrace", "mtr", "traceroute", "dig"];
+function checkInput(t) {
+  if (!record(t) || Object.keys(t).length !== 1) return fail("TARGET_DENIED");
+  const k = Object.keys(t)[0];
+  if (!names.includes(k)) return fail("TARGET_DENIED");
+  try {
+    if ("ping" in t && !isPublicIP(t.ping)) return fail("TARGET_DENIED");
+    if ("tcp_ping" in t && !isPublicIP(parseHostPort(t.tcp_ping).host)) return fail("TARGET_DENIED");
+    if ("http_ping" in t) return fail("TARGET_DENIED");
+    if ("dns" in t) {
+      asDomain(t.dns.domain);
+      if (!Array.isArray(t.dns.record_types) || !t.dns.record_types.length || t.dns.record_types.length > 2 || !t.dns.record_types.every((s) => s === "a" || s === "aaaa")) return fail("TARGET_DENIED");
+      if (t.dns.dns_server != null && !RESOLVERS.some((ip) => t.dns.dns_server === ip + ":53")) return fail("TARGET_DENIED");
+    }
+    if ("execute" in t && (!tools.includes(t.execute.cmd) || !Array.isArray(t.execute.args) || t.execute.args.length > 64 || !t.execute.args.every((s) => typeof s === "string" && s.length <= 4096 && !/[\u0000-\u001f\u007f]/.test(s)))) return fail("TARGET_DENIED");
+  } catch {
+    return fail("TARGET_DENIED");
+  }
+  return k;
+}
+var NodeGet = class {
+  env;
+  rpc;
+  time;
+  ids;
+  constructor(env, rpc, time = clock) {
+    if (typeof env?.NODEGET_TOKEN !== "string" || !env.NODEGET_TOKEN.trim()) throw new NodeGetError("CONFIG");
+    this.env = env;
+    this.ids = listConfig(env.NODEGET_AGENT_UUIDS);
+    this.time = time;
+    this.rpc = rpc ?? ((m, p) => {
+      const api = globalThis.nodeget;
+      if (typeof api !== "function") return fail("CONFIG");
+      return api(m, p);
+    });
+  }
+  async call(method, params) {
+    let obj;
+    try {
+      obj = await this.rpc(method, { ...params, token: this.env.NODEGET_TOKEN });
+    } catch (e) {
+      if (e instanceof NodeGetError) throw e;
+      return fail("RPC_ERROR");
+    }
+    if (!record(obj)) return fail("BAD_RESPONSE");
+    if (record(obj.error)) return rpcFailure(obj.error);
+    if (!Object.hasOwn(obj, "result")) return fail("BAD_RESPONSE");
+    if (record(obj.result) && typeof obj.result.error_id === "number") return rpcFailure(obj.result);
+    return obj.result;
+  }
+  async listNodes() {
+    const all = this.ids ? [...this.ids] : await this.call("agent-uuid_list_all", {});
+    if (!Array.isArray(all) || !all.every(uuid)) return fail("BAD_RESPONSE");
+    const ids = [...new Set(all.map((s) => s.toLowerCase()))];
+    const window = Number(this.env.ONLINE_WINDOW_MS ?? 9e4);
+    if (!Number.isSafeInteger(window) || window < 1e3 || window > 36e5) return fail("CONFIG");
+    const nodes = [];
+    for (let i = 0; i < ids.length; i += 64) {
+      const chunk = ids.slice(i, i + 64);
+      const data = await this.call("agent_dynamic_data_multi_last_query", { uuids: chunk, fields: [] });
+      if (!Array.isArray(data)) return fail("BAD_RESPONSE");
+      const now = this.time.now(), recent = /* @__PURE__ */ new Map();
+      for (const row of data) {
+        if (!record(row) || !uuid(row.uuid) || !numeric(row.timestamp) || !chunk.includes(row.uuid.toLowerCase())) return fail("BAD_RESPONSE");
+        if (row.timestamp >= now - window && row.timestamp <= now + 5e3) recent.set(row.uuid.toLowerCase(), row.timestamp);
+      }
+      if (!recent.size) continue;
+      const keys = ["metadata_name", "metadata_hidden"];
+      const meta = await this.call("kv_get_multi_value", { namespace_key: [...recent.keys()].flatMap((namespace) => keys.map((key) => ({ namespace, key }))) });
+      if (!Array.isArray(meta)) return fail("BAD_RESPONSE");
+      const label = /* @__PURE__ */ new Map(), hidden = /* @__PURE__ */ new Map();
+      for (const row of meta) {
+        if (!record(row) || !uuid(row.namespace) || !recent.has(row.namespace.toLowerCase()) || !keys.includes(String(row.key))) return fail("BAD_RESPONSE");
+        const id = row.namespace.toLowerCase();
+        if (row.key === "metadata_hidden") hidden.set(id, !(row.value === null || row.value === false || row.value === "false" || row.value === 0));
+        else if (typeof row.value === "string") label.set(id, row.value.replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 120));
+      }
+      for (const [id, lastSeen] of recent) {
+        if (!hidden.has(id)) return fail("BAD_RESPONSE");
+        if (!hidden.get(id)) nodes.push({ id, lastSeen, name: label.get(id) || id });
+      }
+    }
+    return nodes;
+  }
+  async runTask(id, task, timeoutMs = 15e3) {
+    if (!uuid(id) || this.ids && !this.ids.has(id.toLowerCase())) return fail("TARGET_DENIED");
+    if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 12e4) return fail("CONFIG");
+    const kind = checkInput(task);
+    const stop = this.time.now() + timeoutMs;
+    let created;
+    try {
+      created = await this.call("task_create_task", { target_uuid: id, task_type: task });
+    } catch (e) {
+      if (kind === "execute" && e instanceof NodeGetError && e.code === "RPC_DENIED") return fail("EXECUTE_DISABLED");
+      throw e;
+    }
+    if (!record(created) || typeof created.id !== "number" || !Number.isSafeInteger(created.id) || created.id < 1) return fail("BAD_RESPONSE");
+    const condition = [{ uuid: id }, { task_id: created.id }, { type: kind }, { limit: 1 }];
+    let delay = 150;
+    while (this.time.now() < stop) {
+      const rows = await this.call("task_query", { task_data_query: { condition } });
+      if (!Array.isArray(rows) || rows.length > 1) return fail("BAD_RESPONSE");
+      if (rows.length) {
+        const r = rows[0];
+        if (!record(r) || r.task_id !== created.id || r.uuid !== id || !record(r.task_event_type) || !Object.hasOwn(r.task_event_type, kind)) return fail("BAD_RESPONSE");
+        if (r.success === true) return unpack(kind, r.task_event_result);
+        if (r.success === false) return failure(kind, r.error_message);
+        if (r.success !== null) return fail("BAD_RESPONSE");
+      }
+      const left = stop - this.time.now();
+      if (left <= 0) break;
+      await this.time.sleep(Math.min(left, delay));
+      delay = Math.min(900, delay * 2);
+    }
+    return fail("TIMEOUT");
+  }
+};
+
+// src/security.ts
+var SecurityError = class extends Error {
+  status;
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+};
+var COOKIE = "lg_session";
+var sessions = /* @__PURE__ */ new Map();
+function passcode(env) {
+  const x = env.ACCESS_PASSCODE;
+  if (x === void 0 || x === "") return void 0;
+  if (typeof x !== "string" || x.length > 256 || !/^[\x21-\x7e]+$/.test(x)) throw new SecurityError(503, "访问口令配置无效。");
+  return x;
+}
+function equalCode(a, b) {
+  if (a.length > 256) return false;
+  let diff = a.length ^ b.length;
+  for (let i = 0; i < b.length; i++) diff |= (a.charCodeAt(i) || 0) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+var deny = () => new SecurityError(401, "请先输入访问口令。");
+function cookieScope(request) {
+  const pathname = new URL(request.url).pathname;
+  const found = /^(\/(?:nodeget\/)?worker-route\/[A-Za-z0-9._-]+)(?:\/|$)/.exec(pathname);
+  if (!found) throw new SecurityError(403, "无法确定此 Worker 的 Cookie 路径。");
+  return found[1] + "/";
+}
+function sameOrigin(request, env) {
+  const origin = request.headers.get("origin");
+  if (request.headers.get("sec-fetch-site") === "cross-site") return false;
+  if (!origin) return true;
+  try {
+    const expected = env.PUBLIC_ORIGIN ? new URL(env.PUBLIC_ORIGIN).origin : new URL(request.url).origin;
+    return expected === origin;
+  } catch {
+    return false;
+  }
+}
+function clientKey(request) {
+  return canonicalPeer(request.headers.get("NG-Connecting-IP") ?? "") ?? "shared";
+}
+function assertAccess(request, env) {
+  const secret = passcode(env);
+  if (!secret) return;
+  const header = request.headers.get("x-lg-passcode");
+  if (header !== null) {
+    if (!equalCode(header, secret)) throw deny();
+    return;
+  }
+  if (!sameOrigin(request, env)) throw new SecurityError(403, "拒绝跨站 Cookie 请求。");
+  const all = request.headers.get("cookie") || "";
+  if (all.length > 4096) throw deny();
+  const values = all.split(";").map((s) => s.trim()).filter((s) => s.startsWith(COOKIE + "="));
+  if (values.length !== 1) throw deny();
+  const sid = values[0].slice(COOKIE.length + 1), session = sessions.get(sid);
+  if (!session || session.expires <= Date.now() || !equalCode(session.secret, secret)) {
+    sessions.delete(sid);
+    throw deny();
+  }
+}
+function issueAccessCookie(request, env) {
+  const secret = passcode(env);
+  if (!secret || !equalCode(request.headers.get("x-lg-passcode") || "", secret)) throw deny();
+  if (!sameOrigin(request, env)) throw new SecurityError(403, "拒绝跨站登录。");
+  const path = cookieScope(request), now = Date.now();
+  for (const [id2, s] of sessions) if (s.expires <= now || s.secret !== secret) sessions.delete(id2);
+  if (sessions.size >= 256) throw new SecurityError(429, "登录会话已满，请稍后再试。");
+  const globals = globalThis;
+  const id = typeof globals.randomUUID === "function" ? globals.randomUUID() : globals.crypto?.randomUUID?.();
+  if (typeof id !== "string" || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(id))
+    throw new SecurityError(503, "无法签发会话；请使用访问口令请求头。");
+  sessions.set(id, { secret, expires: now + 18e5 });
+  return COOKIE + "=" + id + "; Path=" + path + "; Max-Age=1800; Secure; HttpOnly; SameSite=Strict";
+}
+var DEFAULTS = { perMinute: 12, maxConcurrent: 4, leaseMs: 9e4, maxPeers: 2048 };
+function within(n, f, cap) {
+  if (n === void 0) return f;
+  if (!Number.isSafeInteger(n) || n < 1 || n > cap) throw new Error("限流配置不在允许范围内。");
+  return n;
+}
+var Limits = class {
+  perMinute;
+  maxConcurrent;
+  maxPeers;
+  leaseMs;
+  visitors = /* @__PURE__ */ new Map();
+  leases = /* @__PURE__ */ new Map();
+  constructor(opts = {}) {
+    this.perMinute = within(opts.perMinute, DEFAULTS.perMinute, 120);
+    this.maxConcurrent = within(opts.maxConcurrent, DEFAULTS.maxConcurrent, 32);
+    this.maxPeers = within(opts.maxPeers, DEFAULTS.maxPeers, 16384);
+    this.leaseMs = within(opts.leaseMs, DEFAULTS.leaseMs, 6e5);
+  }
+  charge(peer, now = Date.now(), weight = 1) {
+    if (!Number.isSafeInteger(weight) || weight < 1 || weight > this.perMinute) throw new SecurityError(429, "本次诊断超过频率配额，请稍后再试。");
+    const key = canonicalPeer(peer) ?? "shared", threshold = now - 6e4;
+    const history = (this.visitors.get(key) ?? []).filter((t) => t > threshold);
+    if (history.length + weight > this.perMinute) throw new SecurityError(429, "本分钟请求次数已用完，请稍后再试。");
+    if (!this.visitors.has(key) && this.visitors.size >= this.maxPeers) {
+      for (const [k, h] of this.visitors) if (h[h.length - 1] <= threshold) this.visitors.delete(k);
+      if (this.visitors.size >= this.maxPeers) throw new SecurityError(429, "访客较多，请稍后再试。");
+    }
+    for (let i = 0; i < weight; i++) history.push(now);
+    this.visitors.set(key, history);
+  }
+  acquire(now = Date.now()) {
+    for (const [k, t] of this.leases) if (t <= now) this.leases.delete(k);
+    if (this.leases.size >= this.maxConcurrent) throw new SecurityError(429, "探测任务已满，请稍后再试。");
+    const key = {};
+    this.leases.set(key, now + this.leaseMs);
+    return () => {
+      this.leases.delete(key);
+    };
+  }
+};
+
+// src/parsers/asn.ts
+var known = {
+  AS4809: { label: "中国电信 CN2", category: "telecom" },
+  AS4134: { label: "中国电信 163", category: "telecom" },
+  AS9929: { label: "中国联通 CUII", category: "unicom" },
+  AS4837: { label: "中国联通 169", category: "unicom" },
+  AS58807: { label: "中国移动国际 CMI", category: "mobile" },
+  AS58453: { label: "中国移动国际 CMI", category: "mobile" },
+  AS9808: { label: "中国移动 CMNET", category: "mobile" },
+  AS9002: { label: "RETN", category: "transit" }
+};
+function normalizeAsn(input) {
+  if (typeof input !== "string" && typeof input !== "number") return null;
+  const match = /^(?:AS)?([0-9]{1,10})$/i.exec(String(input).trim());
+  if (!match) return null;
+  const n = Number(match[1]);
+  return n > 0 && n < 4294967295 ? "AS" + n : null;
+}
+function asnBadge(input) {
+  const asn = normalizeAsn(input);
+  return asn ? known[asn] ?? null : null;
+}
+
+// src/parsers/common.ts
+function record2(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value) ? value : {};
+}
+function invalid2(format) {
+  throw new Error("无法识别 " + format + " 输出");
+}
+function bounded(raw, format) {
+  if (typeof raw !== "string" || !raw.trim() || raw.length > 256 * 1024) invalid2(format);
+  return raw.trim();
+}
+function json(raw, format, preamble = false) {
+  const text = bounded(raw, format);
+  try {
+    return record2(JSON.parse(text));
+  } catch {
+  }
+  if (preamble) {
+    const last = text.slice(text.lastIndexOf("\n") + 1);
+    try {
+      return record2(JSON.parse(last));
+    } catch {
+    }
+  }
+  return invalid2(format);
+}
+function ms(n) {
+  return typeof n === "number" && Number.isFinite(n) && n >= 0 ? n : null;
+}
+function shortText(s) {
+  return typeof s === "string" && s.trim() ? s.trim().slice(0, 160) : null;
+}
+function ipOf(s) {
+  return typeof s === "string" && s.length <= 45 ? canonicalPeer(s) : null;
+}
+function round(n) {
+  return Math.round(n * 1e3) / 1e3;
+}
+
+// src/parsers/latency.ts
+function summarizePing(samples) {
+  if (samples.length > 128 || samples.some((x) => x !== null && ms(x) === null)) invalid2("ping");
+  const ok = samples.filter((n) => n !== null);
+  const sum = ok.reduce((a, b) => a + b, 0);
+  const delta = ok.slice(1).reduce((a, b, i) => a + Math.abs(b - ok[i]), 0);
+  return {
+    samples: [...samples],
+    sent: samples.length,
+    received: ok.length,
+    lossPct: samples.length ? round(100 * (samples.length - ok.length) / samples.length) : null,
+    minMs: ok.length ? Math.min(...ok) : null,
+    avgMs: ok.length ? round(sum / ok.length) : null,
+    maxMs: ok.length ? Math.max(...ok) : null,
+    jitterMs: ok.length > 1 ? round(delta / (ok.length - 1)) : null
+  };
+}
+function nativeMs(result, key) {
+  return ms(record2(result)[key]) ?? invalid2(key);
+}
+function parseNativePing(result) {
+  return nativeMs(result, "ping");
+}
+function parseNativeTcp(result) {
+  return { connected: true, latencyMs: nativeMs(result, "tcp_ping") };
+}
+function parseCurl(raw) {
+  const v = json(raw, "curl");
+  function seconds(k) {
+    const u = v[k], n = typeof u === "string" && /^\d+(?:\.\d+)?$/.test(u) ? Number(u) : u;
+    return ms(n) ?? invalid2("curl " + k);
+  }
+  const dns = seconds("time_namelookup"), connect = seconds("time_connect"), tls = seconds("time_appconnect"), ttfb = seconds("time_starttransfer"), total = seconds("time_total"), ready = tls || connect;
+  const code = Number(v.http_code ?? v.response_code);
+  if (!Number.isInteger(code) || code < 100 || code > 599 || connect < dns || tls !== 0 && tls < connect || ttfb < ready || total < ttfb)
+    invalid2("curl 请求或时间线");
+  const milli = (n) => round(n * 1e3);
+  return {
+    status: code,
+    version: shortText(String(v.http_version ?? "")),
+    ip: ipOf(v.remote_ip),
+    dnsMs: milli(dns),
+    tcpMs: milli(connect - dns),
+    tlsMs: tls ? milli(tls - connect) : null,
+    ttfbMs: milli(ttfb),
+    totalMs: milli(total),
+    waitMs: milli(ttfb - ready),
+    transferMs: milli(total - ttfb)
+  };
+}
+
+// src/parsers/trace.ts
+function ttlOf(v) {
+  return typeof v === "number" && Number.isInteger(v) && v >= 1 && v <= 255 ? v : null;
+}
+function make(ttl, ip) {
+  return { ttl, ip, asn: null, operator: null, location: null, rtts: [], avgMs: null, asnSource: null, badge: null };
+}
+function average(v) {
+  return v.length ? round(v.reduce((a, b) => a + b, 0) / v.length) : null;
+}
+function geo(hop, raw) {
+  const g = record2(raw), asn = normalizeAsn(g.asnumber);
+  if (!hop.asn && asn) {
+    hop.asn = asn;
+    hop.asnSource = "nexttrace";
+    hop.badge = asnBadge(asn);
+  }
+  hop.operator = hop.operator ?? shortText(g.isp) ?? shortText(g.owner) ?? hop.badge?.label ?? null;
+  const labels = [
+    shortText(g.country) ?? shortText(g.country_en),
+    shortText(g.prov) ?? shortText(g.prov_en),
+    shortText(g.city) ?? shortText(g.city_en),
+    shortText(g.district)
+  ].filter((x) => x !== null);
+  if (!hop.location && labels.length) hop.location = [...new Set(labels)].join(" · ");
+}
+function parseNexttrace(raw) {
+  const groups = json(raw, "NextTrace", true).Hops;
+  if (!Array.isArray(groups) || !groups.length || groups.length > 255) invalid2("NextTrace Hops");
+  const hops = /* @__PURE__ */ new Map();
+  function get(ttl, ip) {
+    const key = ttl + "/" + ip;
+    if (!hops.has(key)) hops.set(key, make(ttl, ip));
+    return hops.get(key);
+  }
+  for (let n = 0; n < groups.length; n++) {
+    const attempts = groups[n];
+    if (attempts === null || Array.isArray(attempts) && !attempts.length) {
+      get(n + 1, null);
+      continue;
+    }
+    if (!Array.isArray(attempts) || attempts.length > 128) invalid2("NextTrace Hop");
+    for (const attempt of attempts) {
+      const o = record2(attempt);
+      if (typeof o.Success !== "boolean") invalid2("NextTrace Success");
+      const ttl = ttlOf(o.TTL) ?? n + 1;
+      const ip = o.Success ? ipOf(record2(o.Address).IP) ?? ipOf(o.Address) : null;
+      const h = get(ttl, ip);
+      if (!ip) continue;
+      const ns = ms(o.RTT);
+      if (ns !== null) h.rtts.push(round(ns / 1e6));
+      geo(h, o.Geo);
+    }
+  }
+  const result = [...hops.values()];
+  for (const h of result) h.avgMs = average(h.rtts);
+  return result;
+}
+function hostIP(host) {
+  const h = shortText(host);
+  if (!h) return null;
+  return ipOf(h) ?? ipOf(/\(([^()\s]+)\)\s*$/.exec(h)?.[1]);
+}
+function parseMtr(raw) {
+  const hubs = record2(json(raw, "mtr", true).report).hubs;
+  if (!Array.isArray(hubs) || !hubs.length || hubs.length > 255) invalid2("mtr report.hubs");
+  return hubs.map((item) => {
+    const o = record2(item), ttl = ttlOf(o.count);
+    if (!ttl || typeof o.host !== "string") return invalid2("mtr hop");
+    const ip = hostIP(o.host), h = make(ttl, ip);
+    const asn = ip ? normalizeAsn(o.ASN) : null;
+    if (asn) {
+      h.asn = asn;
+      h.asnSource = "mtr";
+      h.badge = asnBadge(asn);
+      h.operator = h.badge?.label ?? null;
+    }
+    if (ip && ms(o["Loss%"]) !== 100) h.avgMs = ms(o.Avg);
+    return h;
+  });
+}
+function parseTraceroute(raw) {
+  const result = [];
+  for (const line of bounded(raw, "traceroute").split(/\r?\n/)) {
+    const match = /^\s*(\d{1,3})\s+(.+)$/.exec(line);
+    if (!match) continue;
+    const ttl = ttlOf(Number(match[1]));
+    if (!ttl) continue;
+    const samples = /* @__PURE__ */ new Map();
+    const row = (ip) => {
+      if (!samples.has(ip)) samples.set(ip, make(ttl, ip));
+      return samples.get(ip);
+    };
+    let current = null;
+    const tokens = match[2].trim().split(/\s+/);
+    for (let i = 0; i < tokens.length; i++) {
+      const tok = tokens[i], ip = ipOf(tok.replace(/^\(|\)$/g, ""));
+      if (ip) {
+        current = ip;
+        row(ip);
+        continue;
+      }
+      if (tok === "*") {
+        row(null);
+        continue;
+      }
+      if (current && /^\d+(?:\.\d+)?(?:ms)?$/.test(tok) && (tok.endsWith("ms") || /^ms(?:$|!)/.test(tokens[i + 1] ?? ""))) {
+        const rtt = ms(Number(tok.replace(/ms$/, "")));
+        if (rtt !== null) row(current).rtts.push(rtt);
+      }
+    }
+    for (const h of samples.values()) {
+      h.avgMs = average(h.rtts);
+      result.push(h);
+    }
+    if (result.length > 4096) invalid2("traceroute 长度");
+  }
+  return result.length ? result : invalid2("traceroute 跳点");
+}
+
+// src/parsers/dns.ts
+var allowedTypes = /* @__PURE__ */ new Set(["A", "AAAA", "CNAME", "MX", "NS", "TXT", "PTR", "SRV", "SOA", "CAA"]);
+function cleanValue(type, value) {
+  if (type === "A" || type === "AAAA") {
+    const ip = ipOf(value);
+    if (!ip || (type === "A" ? value.includes(":") : !value.includes(":"))) return null;
+    return ip;
+  }
+  if (value.length > 1024 || !value.trim()) return null;
+  return /^(CNAME|NS|PTR)$/.test(type) ? value.toLowerCase().replace(/\.$/, "") : value;
+}
+function parseDig(raw, resolver = "default") {
+  const text = bounded(raw, "dig");
+  const statuses = [], answers = [];
+  let section = "";
+  for (const line of text.split(/\r?\n/)) {
+    const header = /^;;[^\n]*->>HEADER<<-[^\n]*\bstatus:\s*([A-Z0-9_]+)/i.exec(line);
+    if (header) {
+      statuses.push(header[1].toUpperCase());
+      section = "";
+      continue;
+    }
+    const sectionLine = /^;;\s*(\w+) SECTION:/i.exec(line);
+    if (sectionLine) {
+      section = sectionLine[1].toUpperCase();
+      continue;
+    }
+    if (line.startsWith(";") || section && section !== "ANSWER") continue;
+    const rr = /^(\S+)\s+(\d{1,10})\s+IN\s+(\S+)\s+(.+)$/i.exec(line.trim());
+    if (!rr || !allowedTypes.has(rr[3].toUpperCase()) || Number(rr[2]) > 4294967295) continue;
+    const type = rr[3].toUpperCase(), value = cleanValue(type, rr[4].trim());
+    if (value !== null) answers.push({ name: rr[1].slice(0, 254), ttl: Number(rr[2]), type, value });
+    if (answers.length > 1024) invalid2("dig 答案长度");
+  }
+  if (!answers.length && !statuses.length) invalid2("dig 应答");
+  const unique = [...new Set(statuses)];
+  return { resolver, answers, status: unique.length ? unique.join("/") : "NOERROR" };
+}
+function parseNativeDns(payload, resolver = "default", name = "") {
+  const rows = record2(payload).dns;
+  if (!Array.isArray(rows) || !rows.length || rows.length > 1024) return invalid2("NodeGet dns");
+  const answers = rows.map((entry) => {
+    const r = record2(entry), type = typeof r.record_type === "string" ? r.record_type.toUpperCase() : "";
+    if (!allowedTypes.has(type) || typeof r.data !== "string") return invalid2("NodeGet dns 记录");
+    const value = cleanValue(type, r.data), timeMs = ms(r.time);
+    if (value === null || timeMs === null) return invalid2("NodeGet dns 数据");
+    return { name, type, value, ttl: null, timeMs };
+  });
+  return { resolver, answers, status: "NOERROR" };
+}
+function compareDns(sources) {
+  if (sources.length > 32) invalid2("DNS 来源数");
+  const valid = sources.filter((s) => s.status === "NOERROR" || s.status === "NXDOMAIN");
+  const unique = new Set(valid.map((s) => s.status + "|" + [...new Set(s.answers.filter((x) => x.type === "A" || x.type === "AAAA").map((x) => x.type + " " + x.value))].sort().join(",")));
+  const partial = valid.length !== sources.length;
+  const consistent = unique.size > 1 ? false : valid.length < 2 || partial ? null : true;
+  const note = consistent === false ? "解析结果有差异；CDN、地域调度和缓存都可能产生差异，单凭此结果不能判定污染。" : consistent === true ? "各来源返回的地址集合一致（忽略 TTL 和顺序）。" : "可比较的成功响应不足或有来源失败，不能确认一致性。";
+  return { sources: [...sources], consistent, note };
+}
+
+// src/diagnostics.ts
+var quick = [
+  { label: "Cloudflare", target: "1.1.1.1" },
+  { label: "OpenAI", target: "chatgpt.com" },
+  { label: "Netflix", target: "www.netflix.com" },
+  { label: "深圳电信", target: "202.96.134.133" },
+  { label: "深圳联通", target: "210.21.196.6" },
+  { label: "深圳移动", target: "120.196.165.24" }
+];
+var carriers = [...quick.slice(3), { label: "上海电信", target: "202.96.209.133" }, { label: "上海联通", target: "210.22.70.3" }, { label: "上海移动", target: "211.136.150.66" }, { label: "北京电信", target: "219.141.136.10" }, { label: "北京联通", target: "202.106.0.20" }, { label: "北京移动", target: "221.179.155.161" }];
+function presets(raw, fallback, max) {
+  if (raw === void 0 || raw === "") return fallback;
+  try {
+    const rows = typeof raw === "string" && raw.length <= 16384 ? JSON.parse(raw) : null;
+    if (!Array.isArray(rows) || !rows.length || rows.length > max) throw 0;
+    return rows.map((p) => {
+      if (!p || typeof p.label !== "string" || !p.label.trim() || p.label.length > 64 || /[\x00-\x1f\x7f]/.test(p.label)) throw 0;
+      return { label: p.label, target: normalizeHost(p.target) };
+    });
+  } catch {
+    throw new SecurityError(503, "目标预设格式错误；请检查 Worker 环境配置。");
+  }
+}
+function config(env) {
+  const ports = (env.PUBLIC_TCP_PORTS ?? "80,443").split(",").map((p) => p.trim());
+  if (ports.length > 16 || ports.some((s) => !/^\d{1,5}$/.test(s) || +s < 1 || +s > 65535)) throw new SecurityError(503, "公开端口配置错误。");
+  return { quickTargets: presets(env.QUICK_TARGETS, quick, 24), carriers: presets(env.CARRIER_TARGETS, carriers, 9), ports: ports.map(Number), publicMode: !env.ACCESS_PASSCODE };
+}
+function publicError(e) {
+  if (e instanceof SecurityError || e instanceof TargetError) return { status: e.status, error: e.message };
+  if (e instanceof NodeGetError) {
+    const map = {
+      NATIVE_DISABLED: [403, "节点未允许此类原生诊断任务。"],
+      PROBE_FAILED: [422, "目标未响应或拒绝连接。"],
+      EXECUTE_DISABLED: [403, "Token 或节点未允许执行工具；请检查 execute 授权与 allow_execute。"],
+      TOOL_MISSING: [422, "节点未安装所需工具。"],
+      CONFIG: [503, "Worker 配置不完整，请检查 Token 及环境变量。"],
+      TARGET_DENIED: [403, "节点或目标未获允许。"],
+      TOOL_UNAVAILABLE: [422, "节点未安装所需工具，或此工具无法启动。"],
+      TOOL_FAILED: [422, "诊断工具未正常完成。"],
+      TIMEOUT: [504, "等待节点返回结果超时；没有重复下发。"],
+      NODE_OFFLINE: [409, "节点不在线或没有订阅任务。"],
+      QUEUE_FULL: [429, "节点队列已满，请稍后再试。"],
+      RPC_DENIED: [503, "NodeGet 拒绝此操作，请管理员检查 Token 的权限。"],
+      BAD_RESPONSE: [502, "NodeGet 返回了无法识别的数据。"],
+      DATA_TRUNCATED: [502, "节点输出被截断。"]
+    };
+    const [status, error] = map[e.code] ?? [502, "NodeGet 未完成此任务，请检查节点及服务端记录。"];
+    return { status, error };
+  }
+  return { status: 502, error: "无法读取诊断结果，请检查节点工具的版本和返回格式。" };
+}
+var hasCode = (e, ...keys) => e instanceof NodeGetError && keys.includes(e.code);
+var formatIP = (ip) => ip.includes(":") ? "[" + ip + "]" : ip;
+var mods = ["ping", "trace", "http", "tcp", "dns", "carriers"];
+function parseInput(b) {
+  if (!b || typeof b !== "object" || Array.isArray(b)) throw new TargetError("请求必须是 JSON 对象。");
+  const q = b;
+  if (Object.keys(q).some((k) => !["mode", "node", "target"].includes(k)) || typeof q.node !== "string" || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(q.node) || !mods.includes(q.mode)) throw new TargetError("节点或诊断类型无效。");
+  if (q.mode === "carriers" && (q.target === void 0 || q.target === "")) return { mode: "carriers", node: q.node, target: "" };
+  if (typeof q.target !== "string" || !q.target || q.target.length > 2048 || q.mode === "carriers") throw new TargetError("请输入单个合法目标；三网连测只使用预设。");
+  return { mode: q.mode, node: q.node, target: q.target };
+}
+async function mapLimit(items, n, work) {
+  const out = new Array(items.length);
+  let ix = 0, stopped = false;
+  await Promise.all(Array.from({ length: Math.min(n, items.length) }, async () => {
+    while (!stopped) {
+      const i = ix++;
+      if (i >= items.length) break;
+      try {
+        out[i] = await work(items[i]);
+      } catch (e) {
+        stopped = true;
+        throw e;
+      }
+    }
+  }));
+  return out;
+}
+async function ripe(endpoint, resource) {
+  let timer;
+  const controller = typeof AbortController === "function" ? new AbortController() : void 0;
+  try {
+    return await Promise.race([(async () => {
+      const r = await fetch(
+        "https://stat.ripe.net/data/" + endpoint + "/data.json?resource=" + encodeURIComponent(resource),
+        { redirect: "error", ...controller ? { signal: controller.signal } : {} }
+      );
+      if (!r.ok || r.redirected) return null;
+      const text = await r.text();
+      if (text.length > 16384) return null;
+      return JSON.parse(text)?.data ?? null;
+    })(), new Promise((r) => {
+      timer = setTimeout(() => {
+        controller?.abort();
+        r(null);
+      }, 1500);
+    })]);
+  } catch {
+    return null;
+  } finally {
+    if (timer !== void 0) clearTimeout(timer);
+  }
+}
+async function enrich(hops, enabled) {
+  if (!enabled) return;
+  const ips = [...new Set(hops.filter((h) => !h.asn && h.ip && isPublicIP(h.ip)).map((h) => h.ip))].slice(0, 12);
+  await mapLimit(ips, 3, async (ip) => {
+    const data = await ripe("network-info", ip);
+    if (!Array.isArray(data?.asns) || data.asns.length !== 1) return;
+    const asn = normalizeAsn(data.asns[0]);
+    if (!asn) return;
+    for (const h of hops.filter((h2) => h2.ip === ip && !h2.asn)) {
+      h.asn = asn;
+      h.asnSource = "enrichment";
+      h.badge = asnBadge(asn);
+      h.operator ??= h.badge?.label ?? null;
+    }
+  });
+  const holders = [...new Set(hops.filter((h) => h.ip && isPublicIP(h.ip) && !h.operator && h.asn).map((h) => h.asn))].slice(0, 6);
+  await mapLimit(holders, 3, async (asn) => {
+    const data = await ripe("as-overview", asn);
+    const holder = typeof data?.holder === "string" ? data.holder.replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 120) : "";
+    if (holder) {
+      for (const h of hops) if (!h.operator && h.asn === asn) h.operator = holder;
+    }
+  });
+}
+var taskRate = new Limits({ perMinute: 90 });
+async function diagnose(raw, env, client, limits2, lookup) {
+  const input = parseInput(raw), { node, mode, target } = input, options = config(env);
+  const allow = new Set([...options.quickTargets, ...options.carriers].map((p) => p.target));
+  function gate(host2, port) {
+    if (options.publicMode && (!allow.has(host2) || port !== void 0 && !options.ports.includes(port))) throw new SecurityError(403, "公开面板只接受管理员预设的目标和端口。");
+  }
+  const http = mode === "http" ? parseHttpTarget(target) : null, tcp = mode === "tcp" ? parseHostPort(target) : null;
+  const host = mode === "carriers" ? "" : http?.host ?? tcp?.host ?? (mode === "dns" ? asDomain(target) : normalizeHost(target));
+  if (host) gate(host, http?.port ?? tcp?.port);
+  if (options.publicMode && http && !/^https?:\/\/[^/?#]+\/$/.test(http.url)) throw new SecurityError(403, "公开 HTTP 测试只支持目标根路径。");
+  if (!(await client.listNodes()).some((n) => n.id === node)) throw new SecurityError(404, "节点不在线或不在此 Worker 的可见范围。");
+  const deadline = Date.now() + 105e3;
+  let taskCount = 0;
+  async function send(task, ms2 = 12e3) {
+    const remain = deadline - Date.now();
+    if (remain < 1200) throw new SecurityError(504, "诊断已达到总时限。");
+    if (++taskCount > 64) throw new SecurityError(429, "单次诊断任务数已达上限。");
+    const release = limits2.acquire();
+    try {
+      taskRate.charge("shared");
+    } catch {
+      release();
+      throw new SecurityError(429, "探针任务达到全局每分钟配额，请稍后再试。");
+    }
+    try {
+      const v = await client.runTask(node, task, Math.min(ms2, remain));
+      release();
+      return v;
+    } catch (e) {
+      if (hasCode(e, "PROBE_FAILED", "NATIVE_DISABLED", "EXECUTE_DISABLED", "TOOL_UNAVAILABLE", "TOOL_MISSING", "TOOL_FAILED", "DATA_TRUNCATED", "NODE_OFFLINE", "QUEUE_FULL", "TASK_FAILED")) release();
+      throw e;
+    }
+  }
+  const tool = async (cmd, args, ms2 = 2e4) => {
+    const v = await send({ execute: { cmd, args } }, ms2);
+    if (typeof v !== "string") throw new Error("Unexpected execute result");
+    return v;
+  };
+  async function ping(ip2, count) {
+    const samples = [];
+    for (let i = 0; i < count; i++) try {
+      samples.push(parseNativePing({ ping: await send({ ping: ip2 }) }));
+    } catch (e) {
+      if (hasCode(e, "PROBE_FAILED")) samples.push(null);
+      else throw e;
+    }
+    return summarizePing(samples);
+  }
+  async function trace(ip2, brief = false) {
+    const max = brief ? "18" : "30", choices = [
+      ["nexttrace", ["--traceroute", "--json", "-M", "--no-rdns", "--language", "cn", "--queries", "1", "--max-hops", max, "--timeout", "1000", ip2], parseNexttrace],
+      ["mtr", ["-n", "-r", "-w", "-z", "-c", brief ? "2" : "5", "--max-ttl", max, "--json", ip2], parseMtr],
+      ["traceroute", ["-n", "-m", max, "-q", "1", "-w", "1", ip2], parseTraceroute]
+    ];
+    for (const [which, argv, parse] of choices) {
+      try {
+        const hops = parse(await tool(which, [...argv], 35e3));
+        await enrich(hops, env.ASN_ENRICHMENT === "ripe");
+        return { source: which, hops, notice: which === "nexttrace" ? "" : "已回退至 " + which + "；上游未返回的 ASN 和地理位置保留为空。" };
+      } catch (e) {
+        if (!hasCode(e, "TOOL_UNAVAILABLE", "TOOL_MISSING", "TOOL_FAILED") || which === "traceroute") throw e;
+      }
+    }
+    throw new Error("trace");
+  }
+  if (mode === "carriers") {
+    const rows = await mapLimit(options.carriers, 3, async (p) => {
+      let avgMs = null, lossPercent = null;
+      let asns = [], notice = "";
+      try {
+        const ip2 = await resolvePublic(p.target, lookup), stats = await ping(ip2, 3);
+        avgMs = stats.avgMs;
+        lossPercent = stats.lossPct;
+        const path = await trace(ip2, true);
+        asns = path.hops.map((h) => h.asn).filter((a, i, r) => !!a && a !== r[i - 1]);
+        if (!asns.length) notice = "路径未报告 ASN。";
+      } catch (e) {
+        notice = publicError(e).error;
+      }
+      return { ...p, avgMs, lossPercent, asns, notice };
+    });
+    return { mode, node, source: "ping + traceroute", rows };
+  }
+  if (mode === "dns") {
+    let native = false;
+    const nativeDns = async (resolver) => parseNativeDns({ dns: await send({ dns: { domain: host, record_types: ["a", "aaaa"], dns_server: resolver + ":53" } }) }, resolver, host);
+    const dig = async (ip2) => parseDig(await tool("dig", ["-r", "+tries=1", "+time=2", "+noall", "+comments", "+answer", "@" + ip2, host + ".", "A", host + ".", "AAAA"]), ip2);
+    const attempt = async (ip2) => {
+      try {
+        return native ? await nativeDns(ip2) : await dig(ip2);
+      } catch (e) {
+        if (!native && hasCode(e, "EXECUTE_DISABLED", "TOOL_UNAVAILABLE", "TOOL_MISSING")) {
+          native = true;
+          try {
+            return await nativeDns(ip2);
+          } catch (ex) {
+            e = ex;
+          }
+        }
+        if (e instanceof SecurityError || hasCode(e, "NATIVE_DISABLED", "RPC_DENIED", "NODE_OFFLINE", "QUEUE_FULL")) throw e;
+        return { resolver: ip2, status: "ERROR", answers: [] };
+      }
+    };
+    const first = await attempt(RESOLVERS[0]), sources = [first, ...await mapLimit(RESOLVERS.slice(1), 3, attempt)];
+    return { mode, node, target: host, source: native ? "NodeGet dns" : "dig", ...compareDns(sources), notice: native ? "已改用原生 DNS；各解析器仍独立查询，但原生结果不含 TTL。" : "" };
+  }
+  if (http) {
+    const pinned = await resolvePublic(host, lookup);
+    let agentDns = null, ip2 = pinned;
+    if (!isPublicIP(host)) {
+      try {
+        const rows = await send({ dns: { domain: host, record_types: ["a", "aaaa"], dns_server: null } });
+        const answers = parseNativeDns({ dns: rows }, "system", host).answers;
+        ip2 = await resolvePublic(host, async () => answers.filter((a) => a.type === "A" || a.type === "AAAA").map((a) => a.value));
+        const selected = answers.find((a) => a.value === ip2);
+        agentDns = selected?.timeMs ?? null;
+      } catch (e) {
+        if (!hasCode(e, "NATIVE_DISABLED")) throw e;
+      }
+    }
+    const names2 = ["http_code", "http_version", "remote_ip", "time_namelookup", "time_connect", "time_appconnect", "time_starttransfer", "time_total"];
+    const format = "{" + names2.map((n) => '"' + n + '":"%{' + n + '}"').join(",") + "}";
+    const args = ["-q", "--noproxy", "*", "--globoff", "--silent", "--show-error", "--proto", "=http,https", "--max-redirs", "0", "--connect-timeout", "4", "--max-time", "10", "--head", "--output", "/dev/null", "--write-out", format];
+    if (!isPublicIP(host)) args.push("--resolve", host + ":" + http.port + ":" + formatIP(ip2));
+    args.push("--", http.url);
+    try {
+      const r = parseCurl(await tool("curl", args));
+      if (!r.ip || normalizeHost(r.ip) !== ip2) throw new Error("unexpected peer");
+      return { mode, node, target: http.url, source: "curl", ...r, dnsMs: agentDns, notice: agentDns === null ? isPublicIP(host) ? "IP 直连，无 DNS 阶段。" : "探针未提供 DNS 耗时，已固定 Worker 校验过的公网地址。" : "DNS 为探针独立查询耗时；其余阶段为固定解析 IP 后的 HEAD 请求。TTFB 和总耗时从 curl 启动计，不含前置 DNS。" };
+    } catch (e) {
+      if (!hasCode(e, "EXECUTE_DISABLED", "TOOL_UNAVAILABLE", "TOOL_MISSING")) throw e;
+      const value = parseNativeTcp({ tcp_ping: await send({ tcp_ping: formatIP(ip2) + ":" + http.port }) });
+      return { mode, node, target: http.url, source: "tcp_ping", status: null, version: null, ip: ip2, dnsMs: agentDns, tcpMs: value.latencyMs, tlsMs: null, ttfbMs: null, totalMs: null, waitMs: null, transferMs: null, notice: "此节点无法执行 curl。原生 http_ping 不能固定域名或禁止重定向；仅验证 TCP 握手，不代表 HTTP/TLS 成功。" };
+    }
+  }
+  const ip = await resolvePublic(host, lookup);
+  if (tcp) {
+    try {
+      return { mode, node, target, ip, source: "tcp_ping", ...parseNativeTcp({ tcp_ping: await send({ tcp_ping: formatIP(ip) + ":" + tcp.port }) }) };
+    } catch (e) {
+      if (hasCode(e, "PROBE_FAILED")) return { mode, node, target, ip, source: "tcp_ping", connected: false, latencyMs: null };
+      throw e;
+    }
+  }
+  if (mode === "ping") return { mode, node, target: host, ip, source: "ping", ...await ping(ip, 5) };
+  return { mode, node, target: host, ip, ...await trace(ip) };
+}
+
+// src/ui/index.ts
+var renderPage = () => `<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Looking Glass · NodeGet</title>
+  <style>:root{color-scheme:dark;--bg:#0b0d10;--card:#13161b;--field:#0e1115;--border:#2a2f37;--ink:#edf2f4;--muted:#a9b5bf;--sub:#8f9ca8;--accent:#77e9c2;--tint:#18372e;--alert:#f2c37c;--danger:#ff9e95;--bar:#19352e;--line:#336655;--sans:system-ui,-apple-system,"Segoe UI","Microsoft YaHei",sans-serif;--mono:ui-monospace,SFMono-Regular,Consolas,"Liberation Mono",monospace}
+:root[data-theme=light]{color-scheme:light;--bg:#f4f6f7;--card:#fff;--field:#f5f7f8;--border:#d7dfe2;--ink:#17252e;--muted:#41545e;--sub:#506671;--accent:#087959;--tint:#d7f0e6;--alert:#865104;--danger:#aa3026;--bar:#d0e6df;--line:#619781}
+*{box-sizing:border-box}body{margin:0;color:var(--ink);background:var(--bg);font:15px/1.6 var(--sans);min-height:100vh}[hidden]{display:none!important}.shell{width:min(1120px,calc(100% - 72px));margin-inline:auto}.mast{border-bottom:1px solid var(--border)}.mastrow,.brand,.kicker,.nodebox label,.sectionrow,.copybar,.foot,.tabs,.inputrow,.presets,.access,.resultmeta,.tag{display:flex;align-items:center}.mastrow,.foot,.sectionrow{justify-content:space-between}.mastrow{min-height:65px}.brand{gap:12px;font-size:16px;letter-spacing:-.03em}.division{margin:0 6px;color:var(--sub)}.logo rect{fill:var(--tint);stroke:var(--line)}.logo path{fill:none;stroke:var(--accent);stroke-width:2;stroke-linecap:round;stroke-linejoin:round}.overline,.kicker{font:600 10px/1.5 var(--mono);letter-spacing:.13em;color:var(--sub)}.console{letter-spacing:.23em}.hero{padding:42px 0 30px;display:grid;grid-template-columns:minmax(0,1fr) minmax(180px,238px);gap:30px;align-items:end}.kicker{gap:9px;color:var(--accent);margin:0 0 12px}.kicker i{width:24px;height:2px;background:var(--accent)}h1,h2,p{margin:0}h1{font-size:clamp(25px,3.8vw,42px);line-height:1.26;letter-spacing:-.05em;overflow-wrap:anywhere}h2{font-size:21px;line-height:1.4;letter-spacing:-.035em}.intro,.muted,.access p{color:var(--muted);font-size:14px}.intro{margin-top:11px}.nodebox label,.targetbox label,#copyFallback label{font-size:12px;color:var(--muted);display:block;margin-bottom:6px}.green-dot{display:inline-block;width:7px;height:7px;margin:0 8px 1px 0;background:var(--accent);border-radius:100%}input,select,button,textarea{font:inherit;color:var(--ink)}input,select,textarea{background:var(--field);border:1px solid var(--border);border-radius:7px;padding:10px 12px;max-width:100%}.nodebox select,.targetbox input,textarea{width:100%}select{font-size:14px;padding-right:25px}button{cursor:pointer}button:disabled,select:disabled{opacity:.55;cursor:default}:focus-visible{outline:2px solid var(--accent);outline-offset:3px}.tabs{gap:8px;overflow-x:auto;padding:6px 2px 12px;margin:0 0 8px;scrollbar-width:thin}.tab,.preset,.secondary,.linkbtn{border:1px solid var(--border);background:transparent;color:var(--muted)}.tab{white-space:nowrap;display:flex;align-items:center;gap:8px;padding:9px 16px;border-radius:22px;font-size:14px;font-weight:600}.tab span{font:11px var(--mono);opacity:.8}.tab[aria-selected=true]{border-color:var(--line);background:var(--tint);color:var(--accent)}.tab:hover,.preset:hover,.secondary:hover{border-color:var(--sub);color:var(--ink)}.card{border:1px solid var(--border);border-radius:13px;background:var(--card);padding:24px 27px}.sectionrow{gap:10px}.command .sectionrow{margin-bottom:7px}.muted{margin:5px 0 18px}.scope{font-size:11px;color:var(--muted);border:1px solid var(--border);border-radius:5px;padding:2px 7px}.inputrow{gap:10px;align-items:flex-end}.targetbox{flex:1;min-width:0}.targetbox input{font-family:var(--mono);min-height:44px}.primary,.secondary,.linkbtn{font-weight:600;border-radius:7px;padding:10px 15px;white-space:nowrap}.primary{background:var(--accent);color:var(--bg);border:1px solid transparent}.primary:not(:disabled):hover{filter:brightness(.93)}.start{min-height:44px}.presets{flex-wrap:wrap;gap:6px;margin-top:12px}.presets:empty{display:none}.preset{border-radius:16px;font-size:12px;padding:3px 10px}.presets small,.foot,.resultmeta{font-size:12px;color:var(--sub)}.results{margin-top:16px}.resulthead{border-bottom:1px solid var(--border);padding-bottom:15px}.resulthead h2{margin-top:3px}.copybar{gap:6px}.copybar select,.copybar button,.linkbtn{font-size:12px;padding:6px 9px}.idle{display:flex;align-items:center;justify-content:center;gap:12px;color:var(--muted);min-height:118px;text-align:center}.idle b{font:600 25px var(--mono);color:var(--accent)}.idle p{font-size:14px}.status:not(:empty),.callout{margin:13px 0;padding:9px 12px;border:1px solid var(--border);border-left:3px solid var(--accent);color:var(--muted);font-size:14px;border-radius:5px;background:var(--field);overflow-wrap:anywhere}.status.error,.callout.warn{border-left-color:var(--alert);color:var(--alert)}.access{gap:12px;flex-wrap:wrap;margin-bottom:14px}.access>div{flex:1 1 270px}.access input{max-width:220px}.linkbtn{color:var(--ink)}.resultmeta{flex-wrap:wrap;gap:6px 12px;margin:15px 0}.metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:8px;margin:15px 0}.metric{border:1px solid var(--border);border-radius:7px;padding:10px 12px;min-width:0}.metric small{display:block;color:var(--muted);font-size:11px}.metric strong{display:block;font:600 17px/1.6 var(--mono);overflow-wrap:anywhere}.scroll{max-width:100%;overflow-x:auto;scrollbar-width:thin}table{border-collapse:collapse;width:100%;font-size:13px;text-align:left}th,td{padding:9px 12px;border-bottom:1px solid var(--border);vertical-align:middle}th{font-size:12px;color:var(--muted);font-weight:500;white-space:nowrap}td{font:13px/1.55 var(--mono);overflow-wrap:anywhere}tr:last-child td{border-bottom:0}.routes{min-width:620px}.tag{display:inline-flex;font:600 12px/1.45 var(--mono);white-space:nowrap;border:1px solid var(--border);border-radius:24px;padding:2px 8px;background:var(--field);color:var(--ink)}.tag.c0{background:#163930;color:#9cf4cf}.tag.c1{background:#302347;color:#e5c4ff}.tag.c2{background:#192d49;color:#9aceff}.tag.c3{background:#402b1e;color:#ffce90}.tag.c4{background:#3a2531;color:#ffbbd7}.tag.c5{background:#263a42;color:#b1e8ed}.stage{display:grid;grid-template-columns:72px 1fr 85px;gap:12px;align-items:center;margin:8px 0;font:13px/1.55 var(--mono)}.stage span:last-child{text-align:right}.stage svg{width:100%;height:13px;overflow:visible}.stage line{stroke:var(--bar);stroke-width:8}.stage rect{fill:var(--accent)}.note{color:var(--muted);font-size:13px;margin:10px 0}.foot{padding:22px 0 32px;gap:10px;border-top:1px solid var(--border);margin-top:26px}.sr{position:absolute;height:1px;width:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}textarea{font-family:var(--mono)}#copyFallback{margin-top:12px}@media(max-width:700px){.shell{width:calc(100% - 32px)}.hero{grid-template-columns:1fr;padding:26px 0 15px;gap:16px}.nodebox select{max-width:100%}.card{padding:18px 15px}.tabs{gap:6px}.tab{padding:7px 12px}.console{display:none}.foot{align-items:flex-start;flex-direction:column}.inputrow{flex-wrap:wrap}.targetbox{flex:1 1 100%}.scope{max-width:60%}.stage{grid-template-columns:60px 1fr 72px;gap:7px}.access input{width:100%;max-width:none}.copybar{flex-wrap:wrap;justify-content:flex-end}.resulthead{align-items:flex-end}.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}
+</style>
+</head>
+<body>
+  <header class="mast"><div class="shell mastrow">
+    <div class="brand"><svg class="logo" viewBox="0 0 32 32" width="32" height="32" aria-hidden="true"><rect x="1" y="1" width="30" height="30" rx="8"/><path d="M7 17h4l3-7 4 13 3-8h4"/></svg><span>NodeGet <span class="division">/</span> <b>Looking Glass</b></span></div>
+    <span class="overline console">NETWORK CONSOLE</span>
+  </div></header>
+  <main class="shell">
+    <section class="hero" aria-labelledby="heading"><div><p class="kicker"><i></i> NETWORK DIAGNOSTICS</p>
+      <h1 id="heading">从「<span id="nodeName">节点</span>」发起实时诊断</h1>
+      <p class="intro">选择探针，查看从这台服务器出发的延迟、解析与路由。</p></div>
+      <div class="nodebox"><label for="nodes"><span class="green-dot"></span>在线探针</label>
+      <select id="nodes" disabled><option>正在加载节点…</option></select></div>
+    </section>
+    <form id="access" class="card access" hidden>
+      <div><h2>输入访问口令</h2><p>此面板需要口令。口令仅在本页内存中使用。</p></div>
+      <label class="sr" for="pass">访问口令</label><input id="pass" type="password" maxlength="256" autocomplete="off" required><button class="primary">解锁面板</button>
+    </form>
+    <div id="bootNotice" class="callout" hidden><span id="bootText"></span> <button type="button" class="linkbtn" id="retry">重新加载</button></div>
+    <nav class="tabs" role="tablist" aria-label="诊断工具" id="tabs"></nav>
+    <section class="card command" role="tabpanel" id="panel" tabindex="0">
+      <div class="sectionrow"><span class="overline" id="modeCode">01 / HTTP</span><span id="scope" class="scope" hidden></span></div>
+      <h2 id="modeTitle">HTTP / TLS 阶段测速</h2><p id="modeHelp" class="muted"></p>
+      <form id="runForm"><div class="inputrow"><div id="targetbox" class="targetbox"><label id="targetLabel" for="target">诊断目标</label><input id="target" type="text" spellcheck="false" maxlength="2048" autocomplete="off" autocapitalize="off" placeholder="例如：https://example.com"></div>
+        <button id="run" type="submit" class="primary start" disabled><span aria-hidden="true">▷</span> 开始诊断</button>
+        <button id="stop" type="button" class="secondary" hidden>停止等待</button></div>
+      <div class="presets" id="presets"></div></form>
+    </section>
+    <section class="card results" aria-labelledby="resultTitle"><div class="sectionrow resulthead"><div><div class="overline">OUTPUT</div><h2 id="resultTitle">诊断结果</h2></div>
+      <div class="copybar" id="copybar" hidden><label class="sr" for="format">报告格式</label><select id="format"><option value="md">Markdown</option><option value="text">纯文本</option></select><button id="copy" class="secondary" type="button">复制报告</button></div></div>
+      <div id="status" role="status" aria-live="polite"></div><div id="output"></div>
+      <div id="copyFallback" hidden><label for="reportText">浏览器未允许写入剪贴板，请手动复制：</label><textarea id="reportText" rows="8" readonly></textarea></div>
+    </section>
+    <noscript><p class="callout">诊断面板需要开启 JavaScript。</p></noscript>
+  </main>
+  <footer class="shell foot"><span>NodeGet Looking Glass</span><span>测量来自所选节点，不代表本机网络。</span></footer>
+  <script>(() => {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  const el = (name, value, cls) => {
+    const node = document.createElement(name);
+    if (value !== undefined) node.textContent = String(value);
+    if (cls) node.className = cls;
+    return node;
+  };
+  const views = {
+    http: ['HTTP / TLS', 'HTTP / TLS 阶段测速', '分开看 DNS、连接、握手和响应时间。', 'URL 或域名', '例如：https://example.com', 'HTTP'],
+    ping: ['Ping', 'Ping 延迟', '查看每次探测的响应时间、波动和丢包。', '域名或 IP', '例如：1.1.1.1', 'ICMP'],
+    trace: ['路由追踪', 'Traceroute 路由', '逐跳查看 IP、自治系统、运营商和往返延迟。', '域名或 IP', '例如：1.1.1.1', 'TRACE'],
+    tcp: ['TCP 握手', 'TCP 端口握手', '检查从所选节点到目标端口能否建立 TCP 连接。', '主机:端口', '例如：example.com:443 或 [IPv6]:443', 'TCP'],
+    dns: ['多源 DNS', '多源 DNS 对比', '对比不同解析器返回的 IP、TTL 和响应状态。结果不同不等于污染。', '查询域名', '例如：example.com', 'DNS'],
+    carriers: ['全国三网', '全国三网一键连测', '对管理员配置的电信、联通和移动目标进行同批测量。', '', '', 'CARRIERS'],
+  };
+  let mode = 'http', nodes = [], shortcuts = [], passcode = '', active = null, initialized = false, report = null;
+  const drafts = Object.create(null);
+  const bootstrapUrl = new URL(location.href);
+  const fragment = new URLSearchParams(bootstrapUrl.hash.replace(/^#\\??/, ''));
+  const selectedNode = fragment.get('node');
+  const theme = fragment.get('theme');
+  if (theme === 'light' || theme === 'dark') document.documentElement.dataset.theme = theme;
+  // A dashboard can append credentials to a fragment. Discard rather than
+  // forwarding or persisting them. Retain only the two display preferences.
+  if ([...fragment.keys()].some((key) => key !== 'node' && key !== 'theme')) {
+    const clean = new URLSearchParams();
+    if (selectedNode) clean.set('node', selectedNode);
+    if (theme === 'light' || theme === 'dark') clean.set('theme', theme);
+    bootstrapUrl.hash = clean.toString() ? '?' + clean : '';
+    try { history.replaceState(null, '', bootstrapUrl); } catch { /* sandboxed frame */ }
+  }
+  bootstrapUrl.search = '';
+  bootstrapUrl.hash = '';
+  const sessionHeaders = () => passcode ? { 'X-LG-Passcode': passcode } : {};
+  async function api(endpoint, data, signal) {
+    const url = new URL(bootstrapUrl);
+    url.searchParams.set('api', endpoint);
+    const headers = sessionHeaders();
+    if (data !== undefined) headers['Content-Type'] = 'application/json';
+    const response = await fetch(url, {
+      method: data === undefined ? 'GET' : 'POST',
+      // Header authentication works even when all third-party cookies are blocked.
+      headers, credentials: 'omit', cache: 'no-store', referrerPolicy: 'no-referrer', redirect: 'error',
+      body: data === undefined ? undefined : JSON.stringify(data), signal,
+    });
+    let payload;
+    try { payload = await response.json(); } catch { throw new Error('主控没有返回 JSON（HTTP ' + response.status + '）。请检查 Worker 路由。'); }
+    if (!response.ok || payload.error) {
+      const error = new Error(typeof payload.error === 'string' ? payload.error : '请求未完成（HTTP ' + response.status + '）。');
+      error.status = response.status;
+      throw error;
+    }
+    return payload;
+  }
+  function status(text = '', error = false) {
+    $('status').className = 'status' + (error ? ' error' : '');
+    $('status').textContent = text;
+  }
+  const enabled = () => initialized && $('nodes').value && !active;
+  function refreshButtons() {
+    $('run').disabled = !enabled();
+    $('stop').hidden = !active;
+  }
+  function resetResults() {
+    report = null; $('copybar').hidden = true; $('copyFallback').hidden = true;
+    $('reportText').value = ''; status();
+    const idle = el('div', undefined, 'idle');
+    const glyph = el('b', '⌁'); glyph.setAttribute('aria-hidden', 'true');
+    idle.append(glyph, el('p', '尚无测量结果。选择节点后开始诊断。'));
+    $('output').replaceChildren(idle);
+  }
+  function stopRun(message) {
+    if (!active) return;
+    const job = active; active = null; clearTimeout(job.timer); job.controller.abort();
+    refreshButtons();
+    if (message) status(message);
+  }
+  function updateNode() {
+    stopRun(); resetResults(); $('nodeName').textContent = nodes.find((x) => x.id === $('nodes').value)?.name || '节点';
+    refreshButtons();
+  }
+  function lock(message) {
+    passcode = ''; $('pass').value = ''; initialized = false; nodes = []; shortcuts = [];
+    $('scope').hidden = true; $('nodes').disabled = true;
+    $('nodes').replaceChildren(new Option('请先解锁', '')); $('nodeName').textContent = '节点';
+    $('presets').replaceChildren(); $('access').hidden = false; $('bootNotice').hidden = !message;
+    $('bootText').textContent = message || ''; $('retry').hidden = true; refreshButtons(); $('pass').focus();
+  }
+  let loadId = 0;
+  async function load() {
+    const id = ++loadId;
+    $('retry').disabled = true; $('access').querySelector('button').disabled = true;
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), 15000);
+    try {
+      const data = await api('bootstrap', undefined, ctl.signal);
+      if (id !== loadId) return;
+      if (!Array.isArray(data.nodes) || !Array.isArray(data.quickTargets)) throw new Error('面板配置格式不正确，未加载节点。');
+      nodes = data.nodes.filter((x) => x && typeof x.id === 'string' && typeof x.name === 'string');
+      shortcuts = data.quickTargets.filter((x) => x && typeof x.target === 'string' && typeof x.label === 'string');
+      $('nodes').replaceChildren(...nodes.map((x) => new Option(x.name, x.id)));
+      if (nodes.some((x) => x.id === selectedNode)) $('nodes').value = selectedNode;
+      if (!nodes.length) $('nodes').append(new Option('没有在线节点', ''));
+      $('nodes').disabled = !nodes.length; initialized = true; $('access').hidden = true;
+      $('scope').textContent = data.publicMode ? '公开模式 · 仅限预设目标' : '口令模式 · 单目标诊断';
+      $('scope').hidden = false;
+      $('retry').hidden = false;
+      $('bootNotice').hidden = nodes.length > 0 && (!selectedNode || nodes.some((x) => x.id === selectedNode));
+      $('bootText').textContent = !nodes.length ? '当前没有可用的在线节点。' : '链接中的节点不在线，已选择可用节点。';
+      updateNode(); drawPresets();
+    } catch (e) {
+      if (id !== loadId) return;
+      if (e.status === 401) lock(passcode ? '口令未通过，请重试。' : '');
+      else {
+        $('bootNotice').hidden = false; $('retry').hidden = false;
+        $('bootText').textContent = e.name === 'AbortError' ? '加载节点超时。' : e.message;
+        initialized = false; $('nodes').disabled = true; refreshButtons();
+      }
+    } finally { clearTimeout(timer); if (id === loadId) { $('access').querySelector('button').disabled = false; $('retry').disabled = false; } }
+  }
+  $('access').addEventListener('submit', (e) => { e.preventDefault(); passcode = $('pass').value; $('pass').value = ''; load(); });
+  $('retry').addEventListener('click', load);
+  $('nodes').addEventListener('change', updateNode);
+  function presetFor(value) {
+    if (mode === 'http') return value;
+    let host = value, port = '';
+    if (/^https?:\\/\\//i.test(value)) {
+      try { const url = new URL(value); host = url.hostname; port = url.port || (url.protocol === 'http:' ? '80' : '443'); } catch { return ''; }
+    } else if (/^\\[[\\da-f:.]+\\]:\\d+$/i.test(value) || /^[^:/]+:\\d+$/.test(value)) {
+      const split = value.lastIndexOf(':'); host = value.slice(0, split); port = value.slice(split + 1);
+    }
+    if (mode === 'dns' && (host.includes(':') || /^\\d+(?:\\.\\d+){3}$/.test(host))) return '';
+    if (mode !== 'tcp') return host.replace(/^\\[|\\]$/g, '');
+    if (host.includes(':') && !host.startsWith('[')) host = '[' + host + ']';
+    return host + ':' + (port || '443');
+  }
+  function drawPresets() {
+    const box = $('presets'); box.replaceChildren();
+    if (mode === 'carriers') return;
+    for (const entry of shortcuts) {
+      const value = presetFor(entry.target); if (!value) continue;
+      const button = el('button', entry.label, 'preset'); button.type = 'button'; button.title = value;
+      button.addEventListener('click', () => { $('target').value = value; $('target').focus(); });
+      box.append(button);
+    }
+    if (box.childElementCount) box.prepend(el('small', '快捷目标'));
+  }
+  function choose(key, first = false) {
+    if (mode === key && !first) return;
+    if (!first) drafts[mode] = $('target').value;
+    stopRun(); mode = key;
+    const [label, title, help, caption, placeholder, code] = views[key];
+    const idx = Object.keys(views).indexOf(key);
+    $('modeCode').textContent = String(idx + 1).padStart(2, '0') + ' / ' + code;
+    $('modeTitle').textContent = title; $('modeHelp').textContent = help;
+    $('targetLabel').textContent = caption; $('target').placeholder = placeholder;
+    $('targetbox').hidden = key === 'carriers'; $('target').required = key !== 'carriers';
+    $('target').value = drafts[key] || ''; $('panel').setAttribute('aria-labelledby', 'tab-' + key);
+    for (const button of $('tabs').children) {
+      const selected = button.id === 'tab-' + key;
+      button.setAttribute('aria-selected', String(selected)); button.tabIndex = selected ? 0 : -1;
+    }
+    drawPresets(); resetResults(); refreshButtons();
+  }
+  Object.keys(views).forEach((key, index, list) => {
+    const b = el('button', undefined, 'tab'); b.id = 'tab-' + key; b.type = 'button';
+    b.setAttribute('role', 'tab'); b.setAttribute('aria-controls', 'panel');
+    const prefix = el('span', String(index + 1).padStart(2, '0')); prefix.setAttribute('aria-hidden', 'true');
+    b.append(prefix, document.createTextNode(views[key][0])); b.addEventListener('click', () => choose(key));
+    b.addEventListener('keydown', (e) => {
+      const destination = { ArrowLeft: (index + list.length - 1) % list.length, ArrowRight: (index + 1) % list.length, Home: 0, End: list.length - 1 }[e.key];
+      if (destination === undefined) return; e.preventDefault(); choose(list[destination]); $('tab-' + list[destination]).focus();
+    });
+    $('tabs').append(b);
+  });
+  const val = (v) => (v === null || v === undefined || v === '' ? '—' : String(v));
+  const num = (v, suffix = '') => typeof v === 'number' && Number.isFinite(v) ? Number(v.toFixed(2)) + suffix : '—';
+  const ms = (v) => num(v, ' ms');
+  const sourceNames = { 'curl':'curl', 'tcp_ping':'原生 TCP Ping', 'dns':'原生 DNS', 'ping':'原生 Ping', 'http_ping':'原生 HTTP Ping',
+    'traceroute':'traceroute', 'nexttrace':'NextTrace', 'mtr':'MTR', 'dig':'dig', 'execute':'Agent 工具' };
+  const knownAsn = ['AS4809','AS9929','AS58807','AS4134','AS4837','AS9002'];
+  const header = (x) => el('p', x, 'note');
+  function addNotes(out, text) { if (text) { out.append(el('p', text, 'callout warn')); report.notes.push(String(text)); } }
+  function metrics(out, pairs) {
+    const box = el('div', undefined, 'metrics');
+    for (const [k,v] of pairs) { const item = el('div', undefined, 'metric'); item.append(el('small', k), el('strong', val(v))); box.append(item); }
+    out.append(box); report.metrics.push(...pairs.map(([k,v]) => [k,val(v)]));
+  }
+  function table(out, cols, rows, cls = '') {
+    const scroll = el('div', undefined, 'scroll'); scroll.tabIndex = 0; scroll.setAttribute('role', 'region'); scroll.setAttribute('aria-label', cols.join('、') + ' 数据表');
+    const t = el('table', undefined, cls); const head = t.createTHead().insertRow();
+    cols.forEach((v) => { const th = el('th', v); th.scope = 'col'; head.append(th); });
+    const body = t.createTBody(), plain = [];
+    rows.forEach((row) => {
+      const tr = body.insertRow(), cells = [];
+      row.forEach((v) => { const cell = tr.insertCell(); if (v instanceof Node) cell.append(v); else cell.textContent = val(v); cells.push(cell.textContent); });
+      plain.push(cells);
+    });
+    scroll.append(t); out.append(scroll); report.tables.push({cols, rows:plain});
+  }
+  function waterfall(out, stages, total) {
+    const summary = []; let offset = 0;
+    for (const [label, duration, independent] of stages) {
+      const row = el('div', undefined, 'stage');
+      const ns = 'http://www.w3.org/2000/svg', svg = document.createElementNS(ns,'svg');
+      svg.setAttribute('viewBox','0 0 100 8'); svg.setAttribute('preserveAspectRatio','none'); svg.setAttribute('aria-hidden','true');
+      const track = document.createElementNS(ns,'line'); track.setAttribute('x2','100'); track.setAttribute('y1','4'); track.setAttribute('y2','4'); svg.append(track);
+      if (Number.isFinite(duration) && duration >= 0 && total > 0) {
+        const start = independent ? 0 : offset;
+        const part = document.createElementNS(ns,'rect'); part.setAttribute('x', String(Math.min(100, 100*start/total)));
+        part.setAttribute('y','1'); part.setAttribute('height','6'); part.setAttribute('width',String(Math.max(0,Math.min(duration,total-start)*100/total)));
+        svg.append(part); if (!independent) offset += duration;
+      }
+      row.append(el('span',label),svg,el('span',ms(duration))); out.append(row); summary.push([label,ms(duration)]);
+    }
+    report.tables.push({cols:['阶段','耗时'],rows:summary});
+  }
+  function asnCell(hop) {
+    if (!hop.asn) return val(hop.operator);
+    const wrap = el('span'); const i = knownAsn.indexOf(hop.asn), label = hop.badge?.label;
+    const badge = el('span', hop.asn + (label && label !== hop.asn ? ' · ' + label : ''), 'tag'+(i === -1 ? '' : ' c'+i));
+    wrap.append(badge); if (hop.operator && hop.operator !== label) wrap.append(document.createTextNode(' ' + hop.operator)); return wrap;
+  }
+  function render(result, context) {
+    if (!result || result.mode !== context.mode) throw new Error('主控返回了不匹配的诊断结果。');
+    const out = $('output'); out.replaceChildren();
+    report = {name:views[result.mode][1], node:context.node, target:result.target || context.target || '预设三网目标',
+      time:new Date().toISOString(), source:sourceNames[result.source] || val(result.source), notes:[],metrics:[],tables:[]};
+    const meta = el('div', undefined, 'resultmeta');
+    for (const x of [report.node,report.target,report.source,new Date(report.time).toLocaleTimeString()]) meta.append(el('span', x));
+    out.append(meta); addNotes(out,result.notice);
+    switch (result.mode) {
+      case 'http': {
+        if (result.source === 'tcp_ping') {
+          metrics(out,[['TCP 握手',ms(result.tcpMs)],['HTTP 响应','未测量']]); break;
+        }
+        metrics(out,[['状态码',val(result.status)],['协议版本',val(result.version)],['解析 IP',val(result.ip)],
+          ['首字节 TTFB',ms(result.ttfbMs)],['总耗时',ms(result.totalMs)]]);
+        if ([result.dnsMs,result.tcpMs,result.tlsMs,result.waitMs,result.transferMs].some(Number.isFinite)) {
+          out.append(header('DNS 单独测量，不计入下方 HTTP 时间轴。TTFB 为累计耗时。'));
+          waterfall(out,[['DNS 单测',result.dnsMs,true],['TCP',result.tcpMs],['TLS',result.tlsMs],['等首字节',result.waitMs],['响应传输',result.transferMs]],result.totalMs);
+        }
+        break;
+      }
+      case 'ping': {
+        metrics(out,[['最小',ms(result.minMs)],['平均',ms(result.avgMs)],['最大',ms(result.maxMs)],['抖动',ms(result.jitterMs)],
+          ['丢包',num(result.lossPct,'%')],['回包 / 发包',num(result.received)+' / '+num(result.sent)]]);
+        if (Array.isArray(result.samples) && result.samples.length)
+          table(out,['探测序号','响应','往返延迟'],result.samples.map((v,i)=>[i+1, v === null ? '无应答':'应答',ms(v)]));
+        else addNotes(out,'当前结果没有逐包数据。');
+        break;
+      }
+      case 'trace': {
+        const hops = Array.isArray(result.hops) ? result.hops : [];
+        if (!hops.length) addNotes(out,'本次路由没有返回跳点。');
+        else table(out,['TTL','跳点 IP','自治系统与运营商 (ASN)','归属地','RTT 延迟'],hops.map((h)=>[
+          h.ttl,h.ip || '*',asnCell(h),h.location,(h.rtts?.length ? h.rtts.map(ms).join(' / ') : ms(h.avgMs))]), 'routes');
+        if (hops.some((h)=>h.asn === 'AS4809')) out.append(header('AS4809 表示经过 CN2，单个 ASN 不能证明该线路是 GIA。'));
+        break;
+      }
+      case 'tcp':
+        metrics(out,[['握手状态',result.connected === true ? '已连接' : result.connected === false ? '未连接' : '未报告'],['握手延迟',ms(result.latencyMs)]]); break;
+      case 'dns': {
+        const sources = Array.isArray(result.sources) ? result.sources : [];
+        metrics(out,[['解析源数量',sources.length],['跨源一致性',result.consistent === true ? '一致' : result.consistent === false ? '有差异' : '不能比较']]);
+        addNotes(out,result.note);
+        const rows = [];
+        for (const resolver of sources) {
+          if (!Array.isArray(resolver.answers) || !resolver.answers.length) rows.push([resolver.resolver,resolver.status,'—','无记录','—']);
+          else for (const a of resolver.answers) rows.push([resolver.resolver,resolver.status,a.type,a.value,num(a.ttl,' s')]);
+        }
+        if (rows.length) table(out,['解析源','状态','类型','解析结果','TTL'],rows);
+        break;
+      }
+      case 'carriers': {
+        const data = Array.isArray(result.rows) ? result.rows : [];
+        if (!data.length) addNotes(out,'未返回三网测量结果。');
+        else table(out,['城市 / 运营商','目标','平均延迟','丢包率','主干 ASN（按跳序）','备注'],data.map((r)=>[
+          r.label,r.target,ms(r.avgMs),num(r.lossPercent,'%'),(r.asns || []).join(' → ') || '未取得',r.notice]),'routes');
+        break;
+      }
+    }
+    $('copybar').hidden = false; $('copyFallback').hidden = true; status('诊断已完成。');
+  }
+  $('runForm').addEventListener('submit',async(e)=>{
+    e.preventDefault(); if (!enabled()) return;
+    const target = mode === 'carriers' ? '' : $('target').value.trim();
+    if (mode !== 'carriers' && !target) { $('target').focus(); return; }
+    const node = $('nodes').value, key = mode;
+    resetResults(); $('output').replaceChildren(); status('正在从所选节点测量，请稍候…');
+    const job = {controller:new AbortController(),timer:null};
+    job.timer = setTimeout(()=> { if (active === job) { stopRun(); status('等待诊断结果超时。节点上的任务可能仍在结束，请稍后重试。',true); } },180000);
+    active = job; refreshButtons();
+    try {
+      const request = key === 'carriers' ? {node,mode:key} : {node,mode:key,target};
+      const response = await api('run', request, job.controller.signal);
+      if (active === job) render(response.result,{mode:key,target,node:nodes.find(n=>n.id===node)?.name || node});
+    } catch (e) {
+      if (active === job) {
+        report = null; $('copybar').hidden = true; $('output').replaceChildren();
+        if (e.status === 401) lock('口令已失效，请重新解锁。');
+        status(e.message || '未能完成诊断。',true);
+      }
+    } finally { clearTimeout(job.timer); if (active === job) { active = null; refreshButtons(); } }
+  });
+  $('stop').addEventListener('click',()=>stopRun('已停止等待。已下发的 Agent 任务不会被此操作撤销。'));
+  function serialize(md) {
+    const clean = (x) => String(x).replace(/[\\r\\n\\t]/g,' ');
+    const escape = (x) => {
+      const plain = clean(x); return md ? plain.replace(/[\\\\\`*_{}\\[\\]<>|!~]/g,(c)=>'\\\\'+c) : plain;
+    };
+    const lines = [(md ? '## ':'') + 'NodeGet Looking Glass · ' + escape(report.name),''];
+    for (const [k,v] of [['节点',report.node],['目标',report.target],['来源',report.source],['时间 UTC',report.time],...report.metrics])
+      lines.push((md ? '- ':'') + k + '：' + escape(v));
+    for (const n of report.notes) lines.push('提示：'+escape(n));
+    for (const {cols, rows} of report.tables) {
+      lines.push('');
+      if (md) {
+        lines.push('| '+cols.map(escape).join(' | ')+' |','| '+cols.map(()=>'---').join(' | ')+' |');
+        for (const row of rows) lines.push('| '+row.map(escape).join(' | ')+' |');
+      } else {
+        lines.push(cols.join('\\t')); for (const row of rows) lines.push(row.map(clean).join('\\t'));
+      }
+    }
+    return lines.join('\\n');
+  }
+  $('copy').addEventListener('click',async()=>{
+    if (!report) return;
+    const snapshot = report, text = serialize($('format').value === 'md');
+    try {
+      if (!navigator.clipboard) throw new Error('no clipboard');
+      await navigator.clipboard.writeText(text);
+      if (snapshot === report) status('诊断报告已复制。');
+    } catch {
+      if (snapshot !== report) return;
+      $('copyFallback').hidden = false; $('reportText').value = text; $('reportText').focus(); $('reportText').select();
+      status('请复制下方已选中的报告。');
+    }
+  });
+  choose('http',true); load();
+})();
+<\/script>
+</body>
+</html>
+`;
+var pageCSP = () => "default-src 'none'; script-src 'sha256-1VjMY2VYSOlkyvpmoE5LBrBP82O23VyjMnGpDX3Rpi0='; style-src 'sha256-C9X4btF+rSp5qaGQXVNPQYBSbk+yCJRLsL2U3Afqz3A='; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'";
+
+// src/worker.ts
+var limits = new Limits({ perMinute: 12, maxConcurrent: 4, leaseMs: 6e5 });
+var common = { "cache-control": "no-store", "referrer-policy": "no-referrer", "x-content-type-options": "nosniff" };
+function json2(value, status = 200, extra = {}) {
+  return new Response(JSON.stringify(value), { status, headers: { ...common, "content-type": "application/json; charset=utf-8", ...extra } });
+}
+function object(v) {
+  if (v === null || typeof v !== "object" || Array.isArray(v)) throw new TargetError("请求必须是 JSON 对象。");
+  return v;
+}
+async function body(req) {
+  const type = (req.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
+  if (type !== "application/json") throw new SecurityError(415, "仅接受 application/json。");
+  const limit = 4096, declared = req.headers.get("content-length");
+  if (declared !== null && (!/^\d+$/.test(declared) || Number(declared) > limit)) throw new SecurityError(413, "请求正文过大。");
+  const reader = req.body?.getReader();
+  if (!reader) throw new TargetError("缺少请求正文。");
+  const parts = [];
+  let len = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      len += value.byteLength;
+      if (len > limit) {
+        await reader.cancel();
+        throw new SecurityError(413, "请求正文过大。");
+      }
+      parts.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const bytes = new Uint8Array(len);
+  let off = 0;
+  for (const p of parts) {
+    bytes.set(p, off);
+    off += p.byteLength;
+  }
+  try {
+    return object(JSON.parse(new TextDecoder().decode(bytes)));
+  } catch {
+    throw new TargetError("无法解析 JSON 请求。");
+  }
+}
+async function bootstrap(env) {
+  const cfg = config(env), nodes = await new NodeGet(env).listNodes();
+  return { nodes: nodes.map((n) => ({ id: n.id, name: n.name })), quickTargets: cfg.quickTargets, publicMode: cfg.publicMode };
+}
+function framePolicy(env) {
+  const csp = pageCSP(), raw = env.DASHBOARD_ORIGIN;
+  if (raw === void 0 || raw === "") return csp;
+  try {
+    if (typeof raw !== "string" || raw.length > 320 || !/^https:\/\/(?:[A-Za-z0-9.-]+|\[[A-Fa-f0-9:]+\])(?::[0-9]{1,5})?$/.test(raw)) throw 0;
+    const origin = new URL(raw).origin;
+    return csp.replace("frame-ancestors 'self'", "frame-ancestors 'self' " + origin);
+  } catch {
+    throw new SecurityError(503, "DASHBOARD_ORIGIN 必须为单个 HTTPS origin，不含路径。");
+  }
+}
+async function onRoute(req, env, _ctx) {
+  try {
+    const url = new URL(req.url), api = url.searchParams.get("api"), method = req.method.toUpperCase();
+    if (!api) {
+      if (method !== "GET" && method !== "HEAD") return json2({ error: "仅支持 GET / HEAD。" }, 405, { allow: "GET, HEAD" });
+      return new Response(method === "HEAD" ? null : renderPage(), { headers: { ...common, "content-security-policy": framePolicy(env), "content-type": "text/html; charset=utf-8" } });
+    }
+    if (api !== "bootstrap" && api !== "run" && api !== "login") return json2({ error: "接口不存在。" }, 404);
+    const expected = api === "bootstrap" ? "GET" : "POST";
+    if (method !== expected) return json2({ error: "请求方式错误。" }, 405, { allow: expected });
+    limits.charge(clientKey(req));
+    assertAccess(req, env);
+    if (api === "login") return json2({ ok: true }, 200, { "set-cookie": issueAccessCookie(req, env) });
+    if (api === "bootstrap") return json2(await bootstrap(env));
+    const input = await body(req);
+    if (input.mode === "carriers") limits.charge(clientKey(req), Date.now(), 5);
+    return json2({ result: await diagnose(input, env, new NodeGet(env), limits) });
+  } catch (e) {
+    const { error, status } = publicError(e);
+    return json2({ error }, status, status === 429 ? { "retry-after": "60" } : {});
+  }
+}
+async function onCall(params, env, _ctx) {
+  try {
+    limits.charge("shared");
+    if (env.ACCESS_PASSCODE) throw new SecurityError(403, "口令模式请使用 Worker HTTP 路由，不要在 RPC 参数中填写口令。");
+    const p = object(params);
+    if (Object.keys(p).some((k) => !["action", "input"].includes(k))) throw new TargetError("未知参数。");
+    if (p.action === "bootstrap") return await bootstrap(env);
+    if (p.action === "run") {
+      const input = object(p.input);
+      if (input.mode === "carriers") limits.charge("shared", Date.now(), 5);
+      return { result: await diagnose(input, env, new NodeGet(env), limits) };
+    }
+    throw new TargetError("action 必须为 bootstrap 或 run。");
+  } catch (e) {
+    return publicError(e);
+  }
+}
+var worker_default = { onRoute, onCall };
+export {
+  worker_default as default
+};

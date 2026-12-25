@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Looking Glass · NodeGet</title>
+  <!--LG_STYLE-->
+</head>
+<body>
+  <header class="mast"><div class="shell mastrow">
+    <div class="brand"><svg class="logo" viewBox="0 0 32 32" width="32" height="32" aria-hidden="true"><rect x="1" y="1" width="30" height="30" rx="8"/><path d="M7 17h4l3-7 4 13 3-8h4"/></svg><span>NodeGet <span class="division">/</span> <b>Looking Glass</b></span></div>
+    <span class="overline console">NETWORK CONSOLE</span>
+  </div></header>
+  <main class="shell">
+    <section class="hero" aria-labelledby="heading"><div><p class="kicker"><i></i> NETWORK DIAGNOSTICS</p>
+      <h1 id="heading">从「<span id="nodeName">节点</span>」发起实时诊断</h1>
+      <p class="intro">选择探针，查看从这台服务器出发的延迟、解析与路由。</p></div>
+      <div class="nodebox"><label for="nodes"><span class="green-dot"></span>在线探针</label>
+      <select id="nodes" disabled><option>正在加载节点…</option></select></div>
+    </section>
+    <form id="access" class="card access" hidden>
+      <div><h2>输入访问口令</h2><p>此面板需要口令。口令仅在本页内存中使用。</p></div>
+      <label class="sr" for="pass">访问口令</label><input id="pass" type="password" maxlength="256" autocomplete="off" required><button class="primary">解锁面板</button>
+    </form>
+    <div id="bootNotice" class="callout" hidden><span id="bootText"></span> <button type="button" class="linkbtn" id="retry">重新加载</button></div>
+    <nav class="tabs" role="tablist" aria-label="诊断工具" id="tabs"></nav>
+    <section class="card command" role="tabpanel" id="panel" tabindex="0">
+      <div class="sectionrow"><span class="overline" id="modeCode">01 / HTTP</span><span id="scope" class="scope" hidden></span></div>
+      <h2 id="modeTitle">HTTP / TLS 阶段测速</h2><p id="modeHelp" class="muted"></p>
+      <form id="runForm"><div class="inputrow"><div id="targetbox" class="targetbox"><label id="targetLabel" for="target">诊断目标</label><input id="target" type="text" spellcheck="false" maxlength="2048" autocomplete="off" autocapitalize="off" placeholder="例如：https://example.com"></div>
+        <button id="run" type="submit" class="primary start" disabled><span aria-hidden="true">▷</span> 开始诊断</button>
+        <button id="stop" type="button" class="secondary" hidden>停止等待</button></div>
+      <div class="presets" id="presets"></div></form>
+    </section>
+    <section class="card results" aria-labelledby="resultTitle"><div class="sectionrow resulthead"><div><div class="overline">OUTPUT</div><h2 id="resultTitle">诊断结果</h2></div>
+      <div class="copybar" id="copybar" hidden><label class="sr" for="format">报告格式</label><select id="format"><option value="md">Markdown</option><option value="text">纯文本</option></select><button id="copy" class="secondary" type="button">复制报告</button></div></div>
+      <div id="status" role="status" aria-live="polite"></div><div id="output"></div>
+      <div id="copyFallback" hidden><label for="reportText">浏览器未允许写入剪贴板，请手动复制：</label><textarea id="reportText" rows="8" readonly></textarea></div>
+    </section>
+    <noscript><p class="callout">诊断面板需要开启 JavaScript。</p></noscript>
+  </main>
+  <footer class="shell foot"><span>NodeGet Looking Glass</span><span>测量来自所选节点，不代表本机网络。</span></footer>
+  <!--LG_SCRIPT-->
+</body>
+</html>
