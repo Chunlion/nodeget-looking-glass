@@ -1026,41 +1026,62 @@ var renderPage = () => `<!doctype html>
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-1VjMY2VYSOlkyvpmoE5LBrBP82O23VyjMnGpDX3Rpi0='; style-src 'sha256-C9X4btF+rSp5qaGQXVNPQYBSbk+yCJRLsL2U3Afqz3A='; connect-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta name="color-scheme" content="light dark">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-Zf0Qm+vw3yLnhULCfMToxNvfo4KxmDwdNHVI5t8BSHg='; style-src 'sha256-ZKtkcXy+hSTNGHzJ0H0ax8JSdjs4yQ0H+2RBKCWR8LQ='; connect-src 'self'; base-uri 'none'; form-action 'none'">
   <meta name="referrer" content="no-referrer">
   <title>Looking Glass · NodeGet</title>
-  <style>:root{color-scheme:dark;--bg:#0b0d10;--card:#13161b;--field:#0e1115;--border:#2a2f37;--ink:#edf2f4;--muted:#a9b5bf;--sub:#8f9ca8;--accent:#77e9c2;--tint:#18372e;--alert:#f2c37c;--danger:#ff9e95;--bar:#19352e;--line:#336655;--sans:system-ui,-apple-system,"Segoe UI","Microsoft YaHei",sans-serif;--mono:ui-monospace,SFMono-Regular,Consolas,"Liberation Mono",monospace}
-:root[data-theme=light]{color-scheme:light;--bg:#f4f6f7;--card:#fff;--field:#f5f7f8;--border:#d7dfe2;--ink:#17252e;--muted:#41545e;--sub:#506671;--accent:#087959;--tint:#d7f0e6;--alert:#865104;--danger:#aa3026;--bar:#d0e6df;--line:#619781}
-*{box-sizing:border-box}body{margin:0;color:var(--ink);background:var(--bg);font:15px/1.6 var(--sans);min-height:100vh}[hidden]{display:none!important}.shell{width:min(1120px,calc(100% - 72px));margin-inline:auto}.mast{border-bottom:1px solid var(--border)}.mastrow,.brand,.kicker,.nodebox label,.sectionrow,.copybar,.foot,.tabs,.inputrow,.presets,.access,.resultmeta,.tag{display:flex;align-items:center}.mastrow,.foot,.sectionrow{justify-content:space-between}.mastrow{min-height:65px}.brand{gap:12px;font-size:16px;letter-spacing:-.03em}.division{margin:0 6px;color:var(--sub)}.logo rect{fill:var(--tint);stroke:var(--line)}.logo path{fill:none;stroke:var(--accent);stroke-width:2;stroke-linecap:round;stroke-linejoin:round}.overline,.kicker{font:600 10px/1.5 var(--mono);letter-spacing:.13em;color:var(--sub)}.console{letter-spacing:.23em}.hero{padding:42px 0 30px;display:grid;grid-template-columns:minmax(0,1fr) minmax(180px,238px);gap:30px;align-items:end}.kicker{gap:9px;color:var(--accent);margin:0 0 12px}.kicker i{width:24px;height:2px;background:var(--accent)}h1,h2,p{margin:0}h1{font-size:clamp(25px,3.8vw,42px);line-height:1.26;letter-spacing:-.05em;overflow-wrap:anywhere}h2{font-size:21px;line-height:1.4;letter-spacing:-.035em}.intro,.muted,.access p{color:var(--muted);font-size:14px}.intro{margin-top:11px}.nodebox label,.targetbox label,#copyFallback label{font-size:12px;color:var(--muted);display:block;margin-bottom:6px}.green-dot{display:inline-block;width:7px;height:7px;margin:0 8px 1px 0;background:var(--accent);border-radius:100%}input,select,button,textarea{font:inherit;color:var(--ink)}input,select,textarea{background:var(--field);border:1px solid var(--border);border-radius:7px;padding:10px 12px;max-width:100%}.nodebox select,.targetbox input,textarea{width:100%}select{font-size:14px;padding-right:25px}button{cursor:pointer}button:disabled,select:disabled{opacity:.55;cursor:default}:focus-visible{outline:2px solid var(--accent);outline-offset:3px}.tabs{gap:8px;overflow-x:auto;padding:6px 2px 12px;margin:0 0 8px;scrollbar-width:thin}.tab,.preset,.secondary,.linkbtn{border:1px solid var(--border);background:transparent;color:var(--muted)}.tab{white-space:nowrap;display:flex;align-items:center;gap:8px;padding:9px 16px;border-radius:22px;font-size:14px;font-weight:600}.tab span{font:11px var(--mono);opacity:.8}.tab[aria-selected=true]{border-color:var(--line);background:var(--tint);color:var(--accent)}.tab:hover,.preset:hover,.secondary:hover{border-color:var(--sub);color:var(--ink)}.card{border:1px solid var(--border);border-radius:13px;background:var(--card);padding:24px 27px}.sectionrow{gap:10px}.command .sectionrow{margin-bottom:7px}.muted{margin:5px 0 18px}.scope{font-size:11px;color:var(--muted);border:1px solid var(--border);border-radius:5px;padding:2px 7px}.inputrow{gap:10px;align-items:flex-end}.targetbox{flex:1;min-width:0}.targetbox input{font-family:var(--mono);min-height:44px}.primary,.secondary,.linkbtn{font-weight:600;border-radius:7px;padding:10px 15px;white-space:nowrap}.primary{background:var(--accent);color:var(--bg);border:1px solid transparent}.primary:not(:disabled):hover{filter:brightness(.93)}.start{min-height:44px}.presets{flex-wrap:wrap;gap:6px;margin-top:12px}.presets:empty{display:none}.preset{border-radius:16px;font-size:12px;padding:3px 10px}.presets small,.foot,.resultmeta{font-size:12px;color:var(--sub)}.results{margin-top:16px}.resulthead{border-bottom:1px solid var(--border);padding-bottom:15px}.resulthead h2{margin-top:3px}.copybar{gap:6px}.copybar select,.copybar button,.linkbtn{font-size:12px;padding:6px 9px}.idle{display:flex;align-items:center;justify-content:center;gap:12px;color:var(--muted);min-height:118px;text-align:center}.idle b{font:600 25px var(--mono);color:var(--accent)}.idle p{font-size:14px}.status:not(:empty),.callout{margin:13px 0;padding:9px 12px;border:1px solid var(--border);border-left:3px solid var(--accent);color:var(--muted);font-size:14px;border-radius:5px;background:var(--field);overflow-wrap:anywhere}.status.error,.callout.warn{border-left-color:var(--alert);color:var(--alert)}.access{gap:12px;flex-wrap:wrap;margin-bottom:14px}.access>div{flex:1 1 270px}.access input{max-width:220px}.linkbtn{color:var(--ink)}.resultmeta{flex-wrap:wrap;gap:6px 12px;margin:15px 0}.metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:8px;margin:15px 0}.metric{border:1px solid var(--border);border-radius:7px;padding:10px 12px;min-width:0}.metric small{display:block;color:var(--muted);font-size:11px}.metric strong{display:block;font:600 17px/1.6 var(--mono);overflow-wrap:anywhere}.scroll{max-width:100%;overflow-x:auto;scrollbar-width:thin}table{border-collapse:collapse;width:100%;font-size:13px;text-align:left}th,td{padding:9px 12px;border-bottom:1px solid var(--border);vertical-align:middle}th{font-size:12px;color:var(--muted);font-weight:500;white-space:nowrap}td{font:13px/1.55 var(--mono);overflow-wrap:anywhere}tr:last-child td{border-bottom:0}.routes{min-width:620px}.tag{display:inline-flex;font:600 12px/1.45 var(--mono);white-space:nowrap;border:1px solid var(--border);border-radius:24px;padding:2px 8px;background:var(--field);color:var(--ink)}.tag.c0{background:#163930;color:#9cf4cf}.tag.c1{background:#302347;color:#e5c4ff}.tag.c2{background:#192d49;color:#9aceff}.tag.c3{background:#402b1e;color:#ffce90}.tag.c4{background:#3a2531;color:#ffbbd7}.tag.c5{background:#263a42;color:#b1e8ed}.stage{display:grid;grid-template-columns:72px 1fr 85px;gap:12px;align-items:center;margin:8px 0;font:13px/1.55 var(--mono)}.stage span:last-child{text-align:right}.stage svg{width:100%;height:13px;overflow:visible}.stage line{stroke:var(--bar);stroke-width:8}.stage rect{fill:var(--accent)}.note{color:var(--muted);font-size:13px;margin:10px 0}.foot{padding:22px 0 32px;gap:10px;border-top:1px solid var(--border);margin-top:26px}.sr{position:absolute;height:1px;width:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}textarea{font-family:var(--mono)}#copyFallback{margin-top:12px}@media(max-width:700px){.shell{width:calc(100% - 32px)}.hero{grid-template-columns:1fr;padding:26px 0 15px;gap:16px}.nodebox select{max-width:100%}.card{padding:18px 15px}.tabs{gap:6px}.tab{padding:7px 12px}.console{display:none}.foot{align-items:flex-start;flex-direction:column}.inputrow{flex-wrap:wrap}.targetbox{flex:1 1 100%}.scope{max-width:60%}.stage{grid-template-columns:60px 1fr 72px;gap:7px}.access input{width:100%;max-width:none}.copybar{flex-wrap:wrap;justify-content:flex-end}.resulthead{align-items:flex-end}.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}
+  <style>:root{color-scheme:light;--bg:#f4f6f8;--bg-elev:#eef1f4;--card:#fff;--field:#f7f8fa;--border:#e2e6eb;--hair:#d5dbe3;--ink:#12171c;--muted:#4d5966;--sub:#6b7785;--accent:#0f6e56;--accent-ink:#fff;--tint:#e5f4ee;--alert:#8a4b08;--alert-bg:#fff6e8;--danger:#b42318;--danger-bg:#fdecea;--ok:#0f7a4a;--ok-bg:#e7f6ee;--fast:#0f7a4a;--medium:#b58105;--slow:#c2410c;--timeout:#8b95a1;--bar:#e6ebf0;--shadow:0 1px 0 rgba(18,23,28,.04);--sans:ui-sans-serif,system-ui,-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;--mono:ui-monospace,"SFMono-Regular","Cascadia Mono",Consolas,"Liberation Mono",monospace}
+@media (prefers-color-scheme:dark){:root:not([data-theme]){color-scheme:dark;--bg:#0c0e12;--bg-elev:#11141a;--card:#14181f;--field:#0f1318;--border:#262c36;--hair:#323945;--ink:#eef2f6;--muted:#b4bec8;--sub:#8d99a6;--accent:#5dcaa5;--accent-ink:#06241b;--tint:#16352c;--alert:#e8b86d;--alert-bg:#2a2216;--danger:#f0a39c;--danger-bg:#2c1816;--ok:#7ddeb3;--ok-bg:#16352c;--fast:#5dcaa5;--medium:#e0b15a;--slow:#f0a07a;--timeout:#7d8794;--bar:#222833;--shadow:none}}
+:root[data-theme=light]{color-scheme:light;--bg:#f4f6f8;--bg-elev:#eef1f4;--card:#fff;--field:#f7f8fa;--border:#e2e6eb;--hair:#d5dbe3;--ink:#12171c;--muted:#4d5966;--sub:#6b7785;--accent:#0f6e56;--accent-ink:#fff;--tint:#e5f4ee;--alert:#8a4b08;--alert-bg:#fff6e8;--danger:#b42318;--danger-bg:#fdecea;--ok:#0f7a4a;--ok-bg:#e7f6ee;--fast:#0f7a4a;--medium:#b58105;--slow:#c2410c;--timeout:#8b95a1;--bar:#e6ebf0;--shadow:0 1px 0 rgba(18,23,28,.04)}
+:root[data-theme=dark]{color-scheme:dark;--bg:#0c0e12;--bg-elev:#11141a;--card:#14181f;--field:#0f1318;--border:#262c36;--hair:#323945;--ink:#eef2f6;--muted:#b4bec8;--sub:#8d99a6;--accent:#5dcaa5;--accent-ink:#06241b;--tint:#16352c;--alert:#e8b86d;--alert-bg:#2a2216;--danger:#f0a39c;--danger-bg:#2c1816;--ok:#7ddeb3;--ok-bg:#16352c;--fast:#5dcaa5;--medium:#e0b15a;--slow:#f0a07a;--timeout:#7d8794;--bar:#222833;--shadow:none}
+*{box-sizing:border-box}html,body{margin:0;min-height:100%}body{color:var(--ink);background:var(--bg);font:14.5px/1.55 var(--sans);font-variant-numeric:tabular-nums}[hidden]{display:none!important}.shell{width:min(1120px,calc(100% - 48px));margin-inline:auto}.mast{position:sticky;top:0;z-index:5;border-bottom:1px solid var(--border);background:color-mix(in srgb,var(--bg) 88%,transparent);backdrop-filter:blur(12px)}.mastrow,.brand,.mast-tools,.sectionrow,.copybar,.foot,.tabs,.inputrow,.presets,.access-row,.resultmeta,.kpi,.tag,.hop-id,.carrier-head{display:flex;align-items:center}.mastrow,.foot,.sectionrow,.resulthead,.carrier-head{justify-content:space-between}.mastrow{min-height:56px;gap:12px}.brand{gap:10px;min-width:0}.brand-text{display:flex;flex-direction:column;line-height:1.15}.brand-kicker{font:600 10px/1.2 var(--mono);letter-spacing:.12em;text-transform:uppercase;color:var(--sub)}.brand b{font-size:15px;letter-spacing:-.03em}.logo rect{fill:var(--tint);stroke:var(--accent)}.logo path{fill:none;stroke:var(--accent);stroke-width:2;stroke-linecap:round;stroke-linejoin:round}.mast-tools{gap:8px;flex-shrink:0}.iconbtn{width:34px;height:34px;padding:0;border:1px solid var(--border);border-radius:8px;background:var(--card);color:var(--muted);display:grid;place-items:center}.iconbtn svg{fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}.icon-moon{display:none}:root[data-theme=dark] .icon-sun{display:none}:root[data-theme=dark] .icon-moon{display:block}@media (prefers-color-scheme:dark){:root:not([data-theme]) .icon-sun{display:none}:root:not([data-theme]) .icon-moon{display:block}}:root[data-theme=light] .icon-sun{display:block}:root[data-theme=light] .icon-moon{display:none}.hero{padding:28px 0 18px;display:grid;grid-template-columns:minmax(0,1fr) minmax(180px,240px);gap:20px;align-items:end}.kicker,.overline{margin:0;font:600 11px/1.4 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--sub)}h1,h2,p{margin:0}h1{margin-top:6px;font-size:clamp(22px,3vw,32px);line-height:1.25;letter-spacing:-.04em;overflow-wrap:anywhere}h2{font-size:18px;line-height:1.35;letter-spacing:-.03em}.intro,.muted,.access p,.note{color:var(--muted)}.intro{margin-top:8px;font-size:13.5px}.nodebox label,.targetbox label,#copyFallback label{display:block;margin-bottom:6px;font-size:12px;color:var(--muted)}.live-dot{display:inline-block;width:7px;height:7px;margin:0 7px 1px 0;border-radius:50%;background:var(--ok);box-shadow:0 0 0 3px color-mix(in srgb,var(--ok) 18%,transparent)}input,select,button,textarea{font:inherit;color:var(--ink)}input,select,textarea{width:100%;background:var(--field);border:1px solid var(--hair);border-radius:8px;padding:9px 11px}select{padding-right:28px}button{cursor:pointer}button:disabled,select:disabled{opacity:.5;cursor:default}:focus-visible{outline:2px solid var(--accent);outline-offset:2px}.tabs{gap:4px;overflow-x:auto;padding:4px;margin:0 0 12px;border:1px solid var(--border);border-radius:12px;background:var(--bg-elev);scrollbar-width:thin}.tab{flex:1 0 auto;white-space:nowrap;border:0;background:transparent;color:var(--muted);padding:8px 12px;border-radius:8px;font-size:13px;font-weight:600}.tab[aria-selected=true]{background:var(--card);color:var(--ink);box-shadow:var(--shadow),0 0 0 1px var(--border)}.tab:hover{color:var(--ink)}.card{border:1px solid var(--border);border-radius:14px;background:var(--card);padding:20px 22px;box-shadow:var(--shadow)}.command .sectionrow{margin-bottom:4px}.muted{margin:4px 0 16px;font-size:13.5px}.scope{font-size:11px;color:var(--muted);border:1px solid var(--border);border-radius:999px;padding:4px 9px;background:var(--card);white-space:nowrap}.inputrow{gap:8px;align-items:flex-end}.targetbox{flex:1;min-width:0}.targetbox input{font-family:var(--mono);min-height:42px}.primary,.secondary,.linkbtn{font-weight:600;border-radius:8px;padding:9px 14px;white-space:nowrap}.primary{background:var(--accent);color:var(--accent-ink);border:1px solid transparent}.primary:not(:disabled):hover{filter:brightness(.96)}.secondary,.linkbtn{border:1px solid var(--hair);background:var(--card);color:var(--ink)}.secondary:hover,.linkbtn:hover,.preset:hover{border-color:var(--sub)}.start,.inputrow .secondary{min-height:42px}.presets{flex-wrap:wrap;gap:6px;margin-top:12px}.presets:empty{display:none}.preset{border:1px solid var(--border);background:var(--field);color:var(--muted);border-radius:999px;font-size:12px;padding:4px 10px}.presets small,.foot,.resultmeta{font-size:12px;color:var(--sub)}.results{margin-top:14px}.resulthead{gap:12px;border-bottom:1px solid var(--border);padding-bottom:12px}.resulthead h2{margin-top:2px}.copybar{gap:6px}.copybar select,.copybar button,.linkbtn{font-size:12px;padding:6px 9px;width:auto}.idle,.running{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;color:var(--muted);min-height:132px;text-align:center}.idle b,.running b{font:600 13px var(--mono);color:var(--accent);letter-spacing:.08em}.pulse{width:28px;height:28px;border:2px solid var(--border);border-top-color:var(--accent);border-radius:50%;animation:spin .8s linear infinite}@keyframes spin{to{transform:rotate(360deg)}}@media (prefers-reduced-motion:reduce){.pulse{animation:none;border-top-color:var(--accent)}}.status:not(:empty),.callout{margin:12px 0;padding:9px 12px;border:1px solid var(--border);border-radius:8px;background:var(--field);color:var(--muted);font-size:13.5px;overflow-wrap:anywhere}.status.error,.callout.warn{border-color:color-mix(in srgb,var(--alert) 35%,var(--border));background:var(--alert-bg);color:var(--alert)}.access{display:grid;gap:14px;margin-bottom:14px}.access-row{gap:8px}.access-row input{max-width:280px;font-family:var(--mono)}.resultmeta{flex-wrap:wrap;gap:6px 10px;margin:14px 0 4px}.chip{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--border);border-radius:999px;padding:3px 9px;background:var(--field);font-size:12px;color:var(--muted)}.chip b{color:var(--ink);font-weight:600}.metrics,.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(118px,1fr));gap:8px;margin:14px 0}.metric,.kpi-card{border:1px solid var(--border);border-radius:10px;padding:10px 12px;min-width:0;background:var(--field)}.metric small,.kpi-card small{display:block;color:var(--muted);font-size:11px}.metric strong,.kpi-card strong{display:block;margin-top:2px;font:650 16px/1.45 var(--mono);overflow-wrap:anywhere}.kpi-card.fast strong,.num.fast{color:var(--fast)}.kpi-card.medium strong,.num.medium{color:var(--medium)}.kpi-card.slow strong,.num.slow{color:var(--slow)}.kpi-card.timeout strong,.num.timeout,.hop.timeout{color:var(--timeout)}.badge{display:inline-flex;align-items:center;border-radius:999px;padding:2px 8px;font:650 11px/1.4 var(--mono);border:1px solid transparent}.badge.ok{background:var(--ok-bg);color:var(--ok)}.badge.warn{background:var(--alert-bg);color:var(--alert)}.badge.bad{background:var(--danger-bg);color:var(--danger)}.scroll{max-width:100%;overflow-x:auto;scrollbar-width:thin}table{border-collapse:collapse;width:100%;font-size:13px;text-align:left}th,td{padding:8px 10px;border-bottom:1px solid var(--border);vertical-align:middle}th{font-size:11px;color:var(--muted);font-weight:600;white-space:nowrap;letter-spacing:.02em}td{font:12.5px/1.5 var(--mono);overflow-wrap:anywhere}tr:last-child td{border-bottom:0}.tag{display:inline-flex;font:650 11px/1.4 var(--mono);white-space:nowrap;border:1px solid var(--border);border-radius:999px;padding:1px 7px;background:var(--card);color:var(--ink)}.tag.c0{background:#e7f6ee;color:#0f6e56;border-color:#b7e0cc}.tag.c1{background:#f3e8ff;color:#6d28d9;border-color:#ddd0f5}.tag.c2{background:#e8f1ff;color:#1d4ed8;border-color:#c9dbf8}.tag.c3{background:#fff1e4;color:#c2410c;border-color:#f3d2b5}.tag.c4{background:#fde8f1;color:#be185d;border-color:#f3c5d8}.tag.c5{background:#e6f7f8;color:#0f766e;border-color:#b7e0e3}:root[data-theme=dark] .tag.c0,:root:not([data-theme]) .tag.c0{background:#163930;color:#9cf4cf;border-color:#245445}:root[data-theme=dark] .tag.c1,:root:not([data-theme]) .tag.c1{background:#302347;color:#e5c4ff;border-color:#4a3870}:root[data-theme=dark] .tag.c2,:root:not([data-theme]) .tag.c2{background:#192d49;color:#9aceff;border-color:#2b4a73}:root[data-theme=dark] .tag.c3,:root:not([data-theme]) .tag.c3{background:#402b1e;color:#ffce90;border-color:#6a4630}:root[data-theme=dark] .tag.c4,:root:not([data-theme]) .tag.c4{background:#3a2531;color:#ffbbd7;border-color:#5c3a4c}:root[data-theme=dark] .tag.c5,:root:not([data-theme]) .tag.c5{background:#263a42;color:#b1e8ed;border-color:#3a5862}@media (prefers-color-scheme:light){:root:not([data-theme]) .tag.c0{background:#e7f6ee;color:#0f6e56;border-color:#b7e0cc}:root:not([data-theme]) .tag.c1{background:#f3e8ff;color:#6d28d9;border-color:#ddd0f5}:root:not([data-theme]) .tag.c2{background:#e8f1ff;color:#1d4ed8;border-color:#c9dbf8}:root:not([data-theme]) .tag.c3{background:#fff1e4;color:#c2410c;border-color:#f3d2b5}:root:not([data-theme]) .tag.c4{background:#fde8f1;color:#be185d;border-color:#f3c5d8}:root:not([data-theme]) .tag.c5{background:#e6f7f8;color:#0f766e;border-color:#b7e0e3}}:root[data-theme=light] .tag.c0{background:#e7f6ee;color:#0f6e56;border-color:#b7e0cc}:root[data-theme=light] .tag.c1{background:#f3e8ff;color:#6d28d9;border-color:#ddd0f5}:root[data-theme=light] .tag.c2{background:#e8f1ff;color:#1d4ed8;border-color:#c9dbf8}:root[data-theme=light] .tag.c3{background:#fff1e4;color:#c2410c;border-color:#f3d2b5}:root[data-theme=light] .tag.c4{background:#fde8f1;color:#be185d;border-color:#f3c5d8}:root[data-theme=light] .tag.c5{background:#e6f7f8;color:#0f766e;border-color:#b7e0e3}.hops{display:flex;flex-direction:column;gap:6px;margin-top:8px}.hop{display:grid;grid-template-columns:36px minmax(0,1.5fr) minmax(160px,.9fr);gap:10px;align-items:center;padding:9px 10px;border:1px solid var(--border);border-radius:10px;background:var(--field)}.hop-head{background:transparent;border-color:transparent;padding:0 10px 2px;color:var(--muted);font-size:11px;font-weight:600}.hop-ttl{font:650 12px var(--mono);color:var(--sub)}.hop-ip{font:12.5px/1.4 var(--mono);overflow-wrap:anywhere}.hop-meta{display:flex;flex-wrap:wrap;gap:4px;margin-top:4px}.hop-loc{font-size:12px;color:var(--muted)}.rtt{display:flex;flex-direction:column;gap:4px}.rtt svg,.stage svg{width:100%;height:10px;display:block}.spark svg{width:min(100%,360px);height:36px;display:block}.rtt-track,.spark-track,.stage line{stroke:var(--bar)}.rtt-fill.fast,.spark-fill.fast,.stage rect{fill:var(--fast)}.rtt-fill.medium,.spark-fill.medium{fill:var(--medium)}.rtt-fill.slow,.spark-fill.slow{fill:var(--slow)}.rtt-fill.timeout,.spark-fill.timeout{fill:var(--timeout)}.rtt-val{font:650 12px var(--mono);text-align:right}.stage{display:grid;grid-template-columns:76px 1fr 78px;gap:10px;align-items:center;margin:8px 0;font:12.5px/1.5 var(--mono)}.stage span:last-child{text-align:right}.spark{margin:8px 0 4px}.carriers{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-top:8px}.carrier{border:1px solid var(--border);border-radius:12px;padding:12px;background:var(--field);min-width:0}.carrier h3{margin:0;font-size:14px}.carrier-list{display:flex;flex-direction:column;gap:8px;margin-top:10px}.carrier-row{padding:8px 0;border-top:1px solid var(--border)}.carrier-row:first-child{border-top:0;padding-top:0}.carrier-city{font-size:12px;color:var(--muted)}.carrier-stats{display:flex;justify-content:space-between;gap:8px;margin-top:3px;font:650 13px var(--mono)}.path{margin-top:4px;font:12px/1.45 var(--mono);color:var(--muted);overflow-wrap:anywhere}.note{font-size:13px;margin:10px 0}.foot{padding:20px 0 28px;gap:10px;border-top:1px solid var(--border);margin-top:22px}.sr{position:absolute;height:1px;width:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}textarea{font-family:var(--mono)}#copyFallback{margin-top:12px}@media(max-width:860px){.carriers{grid-template-columns:1fr}.hop{grid-template-columns:28px minmax(0,1fr)}.hop .rtt{grid-column:2}.hop-head{display:none}}@media(max-width:700px){.shell{width:calc(100% - 24px)}.hero{grid-template-columns:1fr;padding:20px 0 12px;gap:12px}.card{padding:16px 14px}.scope{max-width:46vw;overflow:hidden;text-overflow:ellipsis}.foot,.access-row,.inputrow{flex-wrap:wrap}.access-row input,.targetbox{flex:1 1 100%;max-width:none}.copybar{flex-wrap:wrap;justify-content:flex-end}.metrics,.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.stage{grid-template-columns:64px 1fr 68px;gap:7px}.tabs{border-radius:10px}}
 </style>
 </head>
 <body>
   <header class="mast"><div class="shell mastrow">
-    <div class="brand"><svg class="logo" viewBox="0 0 32 32" width="32" height="32" aria-hidden="true"><rect x="1" y="1" width="30" height="30" rx="8"/><path d="M7 17h4l3-7 4 13 3-8h4"/></svg><span>NodeGet <span class="division">/</span> <b>Looking Glass</b></span></div>
-    <span class="overline console">NETWORK CONSOLE</span>
+    <div class="brand">
+      <svg class="logo" viewBox="0 0 32 32" width="28" height="28" aria-hidden="true"><rect x="1.5" y="1.5" width="29" height="29" rx="8"/><path d="M7 17.5h4.2l2.6-6.4 3.6 12.2 2.8-7.4H25"/></svg>
+      <div class="brand-text"><span class="brand-kicker">NodeGet</span><b>Looking Glass</b></div>
+    </div>
+    <div class="mast-tools">
+      <span id="scope" class="scope" hidden></span>
+      <button id="themeToggle" class="iconbtn" type="button" aria-label="切换到深色主题" title="切换主题">
+        <svg class="icon-sun" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M3 12h2M19 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+        <svg class="icon-moon" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M16.5 13.5A7 7 0 0 1 10 4.2 7.2 7.2 0 1 0 19.8 14a6.8 6.8 0 0 1-3.3-.5z"/></svg>
+      </button>
+    </div>
   </div></header>
   <main class="shell">
-    <section class="hero" aria-labelledby="heading"><div><p class="kicker"><i></i> NETWORK DIAGNOSTICS</p>
-      <h1 id="heading">从「<span id="nodeName">节点</span>」发起实时诊断</h1>
-      <p class="intro">选择探针，查看从这台服务器出发的延迟、解析与路由。</p></div>
-      <div class="nodebox"><label for="nodes"><span class="green-dot"></span>在线探针</label>
-      <select id="nodes" disabled><option>正在加载节点…</option></select></div>
+    <section class="hero" aria-labelledby="heading">
+      <div>
+        <p class="kicker">网络诊断</p>
+        <h1 id="heading">从「<span id="nodeName">节点</span>」发起实时诊断</h1>
+        <p class="intro">选择探针，查看从这台服务器出发的延迟、解析与路由。</p>
+      </div>
+      <div class="nodebox">
+        <label for="nodes"><span class="live-dot" aria-hidden="true"></span>在线探针</label>
+        <select id="nodes" disabled><option>正在加载节点…</option></select>
+      </div>
     </section>
     <form id="access" class="card access" hidden>
-      <div><h2>输入访问口令</h2><p>此面板需要口令。口令仅在本页内存中使用。</p></div>
-      <label class="sr" for="pass">访问口令</label><input id="pass" type="password" maxlength="256" autocomplete="off" required><button class="primary">解锁面板</button>
+      <div class="access-copy"><h2>输入访问口令</h2><p>此面板需要口令。口令仅在本页内存中使用，不会写入 Cookie。</p></div>
+      <div class="access-row">
+        <label class="sr" for="pass">访问口令</label>
+        <input id="pass" type="password" maxlength="256" autocomplete="off" required placeholder="访问口令">
+        <button class="primary" type="submit">解锁面板</button>
+      </div>
     </form>
     <div id="bootNotice" class="callout" hidden><span id="bootText"></span> <button type="button" class="linkbtn" id="retry">重新加载</button></div>
     <nav class="tabs" role="tablist" aria-label="诊断工具" id="tabs"></nav>
     <section class="card command" role="tabpanel" id="panel" tabindex="0">
-      <div class="sectionrow"><span class="overline" id="modeCode">01 / HTTP</span><span id="scope" class="scope" hidden></span></div>
-      <h2 id="modeTitle">HTTP / TLS 阶段测速</h2><p id="modeHelp" class="muted"></p>
-      <form id="runForm"><div class="inputrow"><div id="targetbox" class="targetbox"><label id="targetLabel" for="target">诊断目标</label><input id="target" type="text" spellcheck="false" maxlength="2048" autocomplete="off" autocapitalize="off" placeholder="例如：https://example.com"></div>
-        <button id="run" type="submit" class="primary start" disabled><span aria-hidden="true">▷</span> 开始诊断</button>
-        <button id="stop" type="button" class="secondary" hidden>停止等待</button></div>
+      <div class="sectionrow"><span class="overline" id="modeCode">01 / PING</span></div>
+      <h2 id="modeTitle">Ping 延迟</h2><p id="modeHelp" class="muted"></p>
+      <form id="runForm"><div class="inputrow"><div id="targetbox" class="targetbox"><label id="targetLabel" for="target">诊断目标</label><input id="target" type="text" spellcheck="false" maxlength="2048" autocomplete="off" autocapitalize="off" placeholder="例如：1.1.1.1"></div>
+        <button id="run" type="submit" class="primary start" disabled>开始诊断</button>
+        <button id="stop" type="button" class="secondary" hidden>取消</button></div>
       <div class="presets" id="presets"></div></form>
     </section>
-    <section class="card results" aria-labelledby="resultTitle"><div class="sectionrow resulthead"><div><div class="overline">OUTPUT</div><h2 id="resultTitle">诊断结果</h2></div>
+    <section class="card results" aria-labelledby="resultTitle"><div class="sectionrow resulthead"><div><div class="overline">结果</div><h2 id="resultTitle">诊断结果</h2></div>
       <div class="copybar" id="copybar" hidden><label class="sr" for="format">报告格式</label><select id="format"><option value="md">Markdown</option><option value="text">纯文本</option></select><button id="copy" class="secondary" type="button">复制报告</button></div></div>
       <div id="status" role="status" aria-live="polite"></div><div id="output"></div>
       <div id="copyFallback" hidden><label for="reportText">浏览器未允许写入剪贴板，请手动复制：</label><textarea id="reportText" rows="8" readonly></textarea></div>
@@ -1078,20 +1099,39 @@ var renderPage = () => `<!doctype html>
     return node;
   };
   const views = {
-    http: ['HTTP / TLS', 'HTTP / TLS 阶段测速', '分开看 DNS、连接、握手和响应时间。', 'URL 或域名', '例如：https://example.com', 'HTTP'],
-    ping: ['Ping', 'Ping 延迟', '查看每次探测的响应时间、波动和丢包。', '域名或 IP', '例如：1.1.1.1', 'ICMP'],
-    trace: ['路由追踪', 'Traceroute 路由', '逐跳查看 IP、自治系统、运营商和往返延迟。', '域名或 IP', '例如：1.1.1.1', 'TRACE'],
-    tcp: ['TCP 握手', 'TCP 端口握手', '检查从所选节点到目标端口能否建立 TCP 连接。', '主机:端口', '例如：example.com:443 或 [IPv6]:443', 'TCP'],
-    dns: ['多源 DNS', '多源 DNS 对比', '对比不同解析器返回的 IP、TTL 和响应状态。结果不同不等于污染。', '查询域名', '例如：example.com', 'DNS'],
-    carriers: ['全国三网', '全国三网一键连测', '对管理员配置的电信、联通和移动目标进行同批测量。', '', '', 'CARRIERS'],
+    ping: ['Ping', 'Ping 延迟', '查看每次探测的响应时间、波动和丢包。', '域名或 IP', '例如：1.1.1.1', 'PING'],
+    tcp: ['TCP', 'TCP 端口握手', '检查从所选节点到目标端口能否建立 TCP 连接。', '主机:端口', '例如：example.com:443 或 [IPv6]:443', 'TCP'],
+    http: ['HTTP', 'HTTP / TLS 阶段测速', '分开看 DNS、连接、握手和响应时间。', 'URL 或域名', '例如：https://example.com', 'HTTP'],
+    dns: ['DNS', '多源 DNS 对比', '对比不同解析器返回的 IP、TTL 和响应状态。结果不同不等于污染。', '查询域名', '例如：example.com', 'DNS'],
+    trace: ['Traceroute', 'Traceroute 路由', '逐跳查看 IP、自治系统、运营商和往返延迟。', '域名或 IP', '例如：1.1.1.1', 'TRACE'],
+    carriers: ['三网连测', '全国三网一键连测', '对管理员配置的电信、联通和移动目标进行同批测量。', '', '', 'CARRIERS'],
   };
-  let mode = 'http', nodes = [], shortcuts = [], passcode = '', active = null, initialized = false, report = null;
+  let mode = 'ping', nodes = [], shortcuts = [], passcode = '', active = null, initialized = false, report = null, themeLocked = false;
   const drafts = Object.create(null);
   const bootstrapUrl = new URL(location.href);
   const fragment = new URLSearchParams(bootstrapUrl.hash.replace(/^#\\??/, ''));
   const selectedNode = fragment.get('node');
   const theme = fragment.get('theme');
-  if (theme === 'light' || theme === 'dark') document.documentElement.dataset.theme = theme;
+  const mediaDark = window.matchMedia('(prefers-color-scheme: dark)');
+  const currentTheme = () => document.documentElement.dataset.theme || (mediaDark.matches ? 'dark' : 'light');
+  function applyTheme(next, persist) {
+    document.documentElement.dataset.theme = next;
+    const dark = next === 'dark';
+    $('themeToggle').setAttribute('aria-label', dark ? '切换到浅色主题' : '切换到深色主题');
+    $('themeToggle').setAttribute('aria-pressed', String(dark));
+    if (!persist) return;
+    themeLocked = true;
+    const clean = new URLSearchParams();
+    if (selectedNode) clean.set('node', selectedNode);
+    clean.set('theme', next);
+    const nextUrl = new URL(location.href);
+    nextUrl.hash = '?' + clean.toString();
+    try { history.replaceState(null, '', nextUrl); } catch { /* sandboxed frame */ }
+  }
+  if (theme === 'light' || theme === 'dark') { themeLocked = true; applyTheme(theme, false); }
+  else applyTheme(mediaDark.matches ? 'dark' : 'light', false);
+  mediaDark.addEventListener('change', () => { if (!themeLocked) applyTheme(mediaDark.matches ? 'dark' : 'light', false); });
+  $('themeToggle').addEventListener('click', () => applyTheme(currentTheme() === 'dark' ? 'light' : 'dark', true));
   // A dashboard can append credentials to a fragment. Discard rather than
   // forwarding or persisting them. Retain only the two display preferences.
   if ([...fragment.keys()].some((key) => key !== 'node' && key !== 'theme')) {
@@ -1133,13 +1173,22 @@ var renderPage = () => `<!doctype html>
     $('run').disabled = !enabled();
     $('stop').hidden = !active;
   }
+  function idleState() {
+    const idle = el('div', undefined, 'idle');
+    const glyph = el('b', 'READY'); glyph.setAttribute('aria-hidden', 'true');
+    idle.append(glyph, el('p', '尚无测量结果。选择节点后开始诊断。'));
+    return idle;
+  }
+  function runningState() {
+    const box = el('div', undefined, 'running');
+    const pulse = el('div', undefined, 'pulse'); pulse.setAttribute('aria-hidden', 'true');
+    box.append(pulse, el('b', 'RUNNING'), el('p', '正在从所选节点测量，请稍候…'));
+    return box;
+  }
   function resetResults() {
     report = null; $('copybar').hidden = true; $('copyFallback').hidden = true;
     $('reportText').value = ''; status();
-    const idle = el('div', undefined, 'idle');
-    const glyph = el('b', '⌁'); glyph.setAttribute('aria-hidden', 'true');
-    idle.append(glyph, el('p', '尚无测量结果。选择节点后开始诊断。'));
-    $('output').replaceChildren(idle);
+    $('output').replaceChildren(idleState());
   }
   function stopRun(message) {
     if (!active) return;
@@ -1235,10 +1284,9 @@ var renderPage = () => `<!doctype html>
     drawPresets(); resetResults(); refreshButtons();
   }
   Object.keys(views).forEach((key, index, list) => {
-    const b = el('button', undefined, 'tab'); b.id = 'tab-' + key; b.type = 'button';
+    const b = el('button', views[key][0], 'tab'); b.id = 'tab-' + key; b.type = 'button';
     b.setAttribute('role', 'tab'); b.setAttribute('aria-controls', 'panel');
-    const prefix = el('span', String(index + 1).padStart(2, '0')); prefix.setAttribute('aria-hidden', 'true');
-    b.append(prefix, document.createTextNode(views[key][0])); b.addEventListener('click', () => choose(key));
+    b.addEventListener('click', () => choose(key));
     b.addEventListener('keydown', (e) => {
       const destination = { ArrowLeft: (index + list.length - 1) % list.length, ArrowRight: (index + 1) % list.length, Home: 0, End: list.length - 1 }[e.key];
       if (destination === undefined) return; e.preventDefault(); choose(list[destination]); $('tab-' + list[destination]).focus();
@@ -1249,14 +1297,21 @@ var renderPage = () => `<!doctype html>
   const num = (v, suffix = '') => typeof v === 'number' && Number.isFinite(v) ? Number(v.toFixed(2)) + suffix : '—';
   const ms = (v) => num(v, ' ms');
   const sourceNames = { 'curl':'curl', 'tcp_ping':'原生 TCP Ping', 'dns':'原生 DNS', 'ping':'原生 Ping', 'http_ping':'原生 HTTP Ping',
-    'traceroute':'traceroute', 'nexttrace':'NextTrace', 'mtr':'MTR', 'dig':'dig', 'execute':'Agent 工具' };
+    'traceroute':'traceroute', 'nexttrace':'NextTrace', 'mtr':'MTR', 'dig':'dig', 'execute':'Agent 工具', 'ping + traceroute':'Ping + Traceroute' };
   const knownAsn = ['AS4809','AS9929','AS58807','AS4134','AS4837','AS9002'];
   const header = (x) => el('p', x, 'note');
+  const latencyTier = (v) => !(typeof v === 'number' && Number.isFinite(v)) ? 'timeout' : v < 50 ? 'fast' : v < 150 ? 'medium' : 'slow';
   function addNotes(out, text) { if (text) { out.append(el('p', text, 'callout warn')); report.notes.push(String(text)); } }
   function metrics(out, pairs) {
     const box = el('div', undefined, 'metrics');
-    for (const [k,v] of pairs) { const item = el('div', undefined, 'metric'); item.append(el('small', k), el('strong', val(v))); box.append(item); }
+    for (const [k,v,tier] of pairs) {
+      const item = el('div', undefined, 'metric' + (tier ? ' ' + tier : ''));
+      item.append(el('small', k), el('strong', val(v))); box.append(item);
+    }
     out.append(box); report.metrics.push(...pairs.map(([k,v]) => [k,val(v)]));
+  }
+  function recordTable(cols, rows) {
+    report.tables.push({ cols, rows: rows.map((row) => row.map((v) => v instanceof Node ? v.textContent : val(v))) });
   }
   function table(out, cols, rows, cls = '') {
     const scroll = el('div', undefined, 'scroll'); scroll.tabIndex = 0; scroll.setAttribute('role', 'region'); scroll.setAttribute('aria-label', cols.join('、') + ' 数据表');
@@ -1269,6 +1324,18 @@ var renderPage = () => `<!doctype html>
       plain.push(cells);
     });
     scroll.append(t); out.append(scroll); report.tables.push({cols, rows:plain});
+  }
+  function svgBar(pct, fillClass, trackClass) {
+    const ns = 'http://www.w3.org/2000/svg', svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute('viewBox', '0 0 100 8'); svg.setAttribute('preserveAspectRatio', 'none'); svg.setAttribute('aria-hidden', 'true');
+    const track = document.createElementNS(ns, 'line'); track.setAttribute('class', trackClass); track.setAttribute('x1', '0'); track.setAttribute('x2', '100'); track.setAttribute('y1', '4'); track.setAttribute('y2', '4'); track.setAttribute('stroke-width', '8');
+    svg.append(track);
+    if (pct > 0) {
+      const part = document.createElementNS(ns, 'rect'); part.setAttribute('class', fillClass);
+      part.setAttribute('x', '0'); part.setAttribute('y', '1'); part.setAttribute('height', '6'); part.setAttribute('width', String(Math.max(2, Math.min(100, pct))));
+      svg.append(part);
+    }
+    return svg;
   }
   function waterfall(out, stages, total) {
     const summary = []; let offset = 0;
@@ -1287,27 +1354,116 @@ var renderPage = () => `<!doctype html>
     }
     report.tables.push({cols:['阶段','耗时'],rows:summary});
   }
+  function sparkline(samples) {
+    const wrap = el('div', undefined, 'spark');
+    const finite = samples.filter((v) => typeof v === 'number' && Number.isFinite(v));
+    const max = finite.length ? Math.max(...finite, 1) : 1;
+    const ns = 'http://www.w3.org/2000/svg', svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute('viewBox', '0 0 ' + Math.max(samples.length, 1) * 16 + ' 36'); svg.setAttribute('aria-hidden', 'true');
+    samples.forEach((v, i) => {
+      const rect = document.createElementNS(ns, 'rect');
+      const tier = latencyTier(v);
+      rect.setAttribute('class', 'spark-fill ' + tier);
+      const h = typeof v === 'number' && Number.isFinite(v) ? Math.max(4, 30 * v / max) : 6;
+      rect.setAttribute('x', String(i * 16 + 3)); rect.setAttribute('y', String(34 - h)); rect.setAttribute('width', '10'); rect.setAttribute('height', String(h));
+      rect.setAttribute('rx', '2');
+      svg.append(rect);
+    });
+    wrap.append(svg); return wrap;
+  }
   function asnCell(hop) {
     if (!hop.asn) return val(hop.operator);
     const wrap = el('span'); const i = knownAsn.indexOf(hop.asn), label = hop.badge?.label;
     const badge = el('span', hop.asn + (label && label !== hop.asn ? ' · ' + label : ''), 'tag'+(i === -1 ? '' : ' c'+i));
     wrap.append(badge); if (hop.operator && hop.operator !== label) wrap.append(document.createTextNode(' ' + hop.operator)); return wrap;
   }
+  function hopList(hops) {
+    const max = Math.max(1, ...hops.map((h) => Number.isFinite(h.avgMs) ? h.avgMs : 0));
+    const list = el('div', undefined, 'hops');
+    const head = el('div', undefined, 'hop hop-head');
+    head.append(el('div', 'TTL', 'hop-ttl'), el('div', '跳点'), el('div', 'RTT'));
+    list.append(head);
+    const plain = [];
+    for (const h of hops) {
+      const timeout = !h.ip;
+      const row = el('div', undefined, 'hop' + (timeout ? ' timeout' : ''));
+      const id = el('div');
+      id.append(el('div', h.ip || '*', 'hop-ip'));
+      const meta = el('div', undefined, 'hop-meta');
+      const asn = asnCell(h); if (asn instanceof Node) meta.append(asn); else if (h.asn || h.operator) meta.append(el('span', asn, 'tag'));
+      if (h.location) meta.append(el('span', h.location, 'hop-loc'));
+      if (timeout) meta.append(el('span', '超时', 'badge warn'));
+      id.append(meta);
+      const rtt = el('div', undefined, 'rtt');
+      const avg = timeout ? null : h.avgMs;
+      rtt.append(svgBar(Number.isFinite(avg) ? 100 * avg / max : 0, 'rtt-fill ' + latencyTier(avg), 'rtt-track'));
+      const detail = h.rtts?.length ? h.rtts.map(ms).join(' / ') : ms(avg);
+      rtt.append(el('div', timeout ? '*' : detail, 'rtt-val num ' + latencyTier(avg)));
+      row.append(el('div', String(h.ttl), 'hop-ttl'), id, rtt);
+      list.append(row);
+      plain.push([h.ttl, h.ip || '*', (h.asn || '') + (h.operator ? ' ' + h.operator : ''), h.location, timeout ? '*' : detail]);
+    }
+    recordTable(['TTL','跳点 IP','自治系统与运营商 (ASN)','归属地','RTT 延迟'], plain);
+    return list;
+  }
+  function carrierBoard(rows) {
+    const groups = [
+      ['电信', (label) => /电信/.test(label)],
+      ['联通', (label) => /联通/.test(label)],
+      ['移动', (label) => /移动/.test(label)],
+    ];
+    const used = new Set();
+    const board = el('div', undefined, 'carriers');
+    const paint = (title, items) => {
+      const card = el('article', undefined, 'carrier');
+      const head = el('div', undefined, 'carrier-head');
+      head.append(el('h3', title), el('span', items.length + ' 项目标', 'chip'));
+      card.append(head);
+      const list = el('div', undefined, 'carrier-list');
+      for (const r of items) {
+        const row = el('div', undefined, 'carrier-row');
+        row.append(el('div', r.label, 'carrier-city'));
+        const stats = el('div', undefined, 'carrier-stats');
+        stats.append(el('span', ms(r.avgMs), 'num ' + latencyTier(r.avgMs)), el('span', num(r.lossPercent, '%') + ' 丢包', 'num'));
+        row.append(stats, el('div', r.target, 'path'), el('div', (r.asns || []).join(' → ') || '未取得', 'path'));
+        if (r.notice) row.append(el('div', r.notice, 'note'));
+        list.append(row);
+      }
+      card.append(list); board.append(card);
+    };
+    for (const [title, match] of groups) {
+      const items = rows.filter((r) => match(String(r.label || '')));
+      items.forEach((r) => used.add(r));
+      if (items.length) paint(title, items);
+    }
+    const rest = rows.filter((r) => !used.has(r));
+    if (rest.length) paint('其他', rest);
+    recordTable(['城市 / 运营商','目标','平均延迟','丢包率','主干 ASN（按跳序）','备注'], rows.map((r) => [
+      r.label, r.target, ms(r.avgMs), num(r.lossPercent, '%'), (r.asns || []).join(' → ') || '未取得', r.notice]));
+    return board;
+  }
+  function summaryStrip(result, context) {
+    const strip = el('div', undefined, 'resultmeta');
+    const add = (label, value) => { const chip = el('span', undefined, 'chip'); chip.append(document.createTextNode(label + ' '), el('b', val(value))); strip.append(chip); };
+    add('节点', report.node); add('目标', report.target); add('来源', report.source);
+    if (result.ip) add('解析 IP', result.ip);
+    strip.append(el('span', new Date(report.time).toLocaleTimeString(), 'chip'));
+    return strip;
+  }
   function render(result, context) {
     if (!result || result.mode !== context.mode) throw new Error('主控返回了不匹配的诊断结果。');
     const out = $('output'); out.replaceChildren();
     report = {name:views[result.mode][1], node:context.node, target:result.target || context.target || '预设三网目标',
       time:new Date().toISOString(), source:sourceNames[result.source] || val(result.source), notes:[],metrics:[],tables:[]};
-    const meta = el('div', undefined, 'resultmeta');
-    for (const x of [report.node,report.target,report.source,new Date(report.time).toLocaleTimeString()]) meta.append(el('span', x));
-    out.append(meta); addNotes(out,result.notice);
+    out.append(summaryStrip(result, context)); addNotes(out,result.notice);
     switch (result.mode) {
       case 'http': {
         if (result.source === 'tcp_ping') {
-          metrics(out,[['TCP 握手',ms(result.tcpMs)],['HTTP 响应','未测量']]); break;
+          metrics(out,[['TCP 握手',ms(result.tcpMs),latencyTier(result.tcpMs)],['HTTP 响应','未测量']]); break;
         }
-        metrics(out,[['状态码',val(result.status)],['协议版本',val(result.version)],['解析 IP',val(result.ip)],
-          ['首字节 TTFB',ms(result.ttfbMs)],['总耗时',ms(result.totalMs)]]);
+        const ok = typeof result.status === 'number' && result.status >= 200 && result.status < 400;
+        metrics(out,[['状态码',val(result.status), ok ? 'fast' : 'slow'],['协议版本',val(result.version)],['解析 IP',val(result.ip)],
+          ['首字节 TTFB',ms(result.ttfbMs),latencyTier(result.ttfbMs)],['总耗时',ms(result.totalMs),latencyTier(result.totalMs)]]);
         if ([result.dnsMs,result.tcpMs,result.tlsMs,result.waitMs,result.transferMs].some(Number.isFinite)) {
           out.append(header('DNS 单独测量，不计入下方 HTTP 时间轴。TTFB 为累计耗时。'));
           waterfall(out,[['DNS 单测',result.dnsMs,true],['TCP',result.tcpMs],['TLS',result.tlsMs],['等首字节',result.waitMs],['响应传输',result.transferMs]],result.totalMs);
@@ -1315,26 +1471,28 @@ var renderPage = () => `<!doctype html>
         break;
       }
       case 'ping': {
-        metrics(out,[['最小',ms(result.minMs)],['平均',ms(result.avgMs)],['最大',ms(result.maxMs)],['抖动',ms(result.jitterMs)],
-          ['丢包',num(result.lossPct,'%')],['回包 / 发包',num(result.received)+' / '+num(result.sent)]]);
-        if (Array.isArray(result.samples) && result.samples.length)
+        metrics(out,[['最小',ms(result.minMs),latencyTier(result.minMs)],['平均',ms(result.avgMs),latencyTier(result.avgMs)],['最大',ms(result.maxMs),latencyTier(result.maxMs)],['抖动',ms(result.jitterMs)],
+          ['丢包',num(result.lossPct,'%'), result.lossPct > 0 ? 'slow' : 'fast'],['回包 / 发包',num(result.received)+' / '+num(result.sent)]]);
+        if (Array.isArray(result.samples) && result.samples.length) {
+          out.append(sparkline(result.samples));
           table(out,['探测序号','响应','往返延迟'],result.samples.map((v,i)=>[i+1, v === null ? '无应答':'应答',ms(v)]));
-        else addNotes(out,'当前结果没有逐包数据。');
+        } else addNotes(out,'当前结果没有逐包数据。');
         break;
       }
       case 'trace': {
         const hops = Array.isArray(result.hops) ? result.hops : [];
+        const reached = hops.filter((h) => h.ip).length;
+        metrics(out,[['跳数', hops.length],['有效跳点', reached],['末跳延迟', ms(hops.filter((h) => Number.isFinite(h.avgMs)).at(-1)?.avgMs), latencyTier(hops.filter((h) => Number.isFinite(h.avgMs)).at(-1)?.avgMs)]]);
         if (!hops.length) addNotes(out,'本次路由没有返回跳点。');
-        else table(out,['TTL','跳点 IP','自治系统与运营商 (ASN)','归属地','RTT 延迟'],hops.map((h)=>[
-          h.ttl,h.ip || '*',asnCell(h),h.location,(h.rtts?.length ? h.rtts.map(ms).join(' / ') : ms(h.avgMs))]), 'routes');
+        else out.append(hopList(hops));
         if (hops.some((h)=>h.asn === 'AS4809')) out.append(header('AS4809 表示经过 CN2，单个 ASN 不能证明该线路是 GIA。'));
         break;
       }
       case 'tcp':
-        metrics(out,[['握手状态',result.connected === true ? '已连接' : result.connected === false ? '未连接' : '未报告'],['握手延迟',ms(result.latencyMs)]]); break;
+        metrics(out,[['握手状态',result.connected === true ? '已连接' : result.connected === false ? '未连接' : '未报告', result.connected === true ? 'fast' : 'slow'],['握手延迟',ms(result.latencyMs),latencyTier(result.latencyMs)]]); break;
       case 'dns': {
         const sources = Array.isArray(result.sources) ? result.sources : [];
-        metrics(out,[['解析源数量',sources.length],['跨源一致性',result.consistent === true ? '一致' : result.consistent === false ? '有差异' : '不能比较']]);
+        metrics(out,[['解析源数量',sources.length],['跨源一致性',result.consistent === true ? '一致' : result.consistent === false ? '有差异' : '不能比较', result.consistent === false ? 'medium' : 'fast']]);
         addNotes(out,result.note);
         const rows = [];
         for (const resolver of sources) {
@@ -1346,9 +1504,10 @@ var renderPage = () => `<!doctype html>
       }
       case 'carriers': {
         const data = Array.isArray(result.rows) ? result.rows : [];
+        const ok = data.filter((r) => Number.isFinite(r.avgMs)).length;
+        metrics(out,[['完成目标', ok + ' / ' + data.length],['最低延迟', ms(Math.min(...data.map((r) => r.avgMs).filter(Number.isFinite))), 'fast']]);
         if (!data.length) addNotes(out,'未返回三网测量结果。');
-        else table(out,['城市 / 运营商','目标','平均延迟','丢包率','主干 ASN（按跳序）','备注'],data.map((r)=>[
-          r.label,r.target,ms(r.avgMs),num(r.lossPercent,'%'),(r.asns || []).join(' → ') || '未取得',r.notice]),'routes');
+        else out.append(carrierBoard(data));
         break;
       }
     }
@@ -1359,7 +1518,7 @@ var renderPage = () => `<!doctype html>
     const target = mode === 'carriers' ? '' : $('target').value.trim();
     if (mode !== 'carriers' && !target) { $('target').focus(); return; }
     const node = $('nodes').value, key = mode;
-    resetResults(); $('output').replaceChildren(); status('正在从所选节点测量，请稍候…');
+    resetResults(); $('output').replaceChildren(runningState()); status('正在从所选节点测量，请稍候…');
     const job = {controller:new AbortController(),timer:null};
     job.timer = setTimeout(()=> { if (active === job) { stopRun(); status('等待诊断结果超时。节点上的任务可能仍在结束，请稍后重试。',true); } },180000);
     active = job; refreshButtons();
@@ -1369,7 +1528,7 @@ var renderPage = () => `<!doctype html>
       if (active === job) render(response.result,{mode:key,target,node:nodes.find(n=>n.id===node)?.name || node});
     } catch (e) {
       if (active === job) {
-        report = null; $('copybar').hidden = true; $('output').replaceChildren();
+        report = null; $('copybar').hidden = true; $('output').replaceChildren(idleState());
         if (e.status === 401) lock('口令已失效，请重新解锁。');
         status(e.message || '未能完成诊断。',true);
       }
@@ -1409,7 +1568,7 @@ var renderPage = () => `<!doctype html>
       status('请复制下方已选中的报告。');
     }
   });
-  choose('http',true); load();
+  choose('ping',true); load();
 })();
 <\/script>
 </body>

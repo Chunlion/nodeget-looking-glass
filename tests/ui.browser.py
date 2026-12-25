@@ -118,8 +118,9 @@ def test(page, iframe=False):
             assert out.locator(".stage svg").count() == 5
         if key == "trace":
             assert out.locator("img").count() == 0 and TRICK in out.inner_text()
+            assert out.locator(".hop").count() >= 1
             if iframe:
-                assert out.locator(".scroll").evaluate("e => e.scrollWidth > e.clientWidth")
+                assert ui.locator("body").evaluate("() => document.documentElement.scrollWidth <= innerWidth")
         assert ui.locator("body").evaluate("() => document.documentElement.scrollWidth <= innerWidth")
     # Denied clipboard inside a frame/http doesn't silently discard the report.
     ui.locator("body").evaluate("() => Object.defineProperty(navigator,'clipboard',{value:undefined,configurable:true})")
@@ -130,7 +131,9 @@ def test(page, iframe=False):
     assert "城市 / 运营商\t目标" in ui.locator("#reportText").input_value()
     ui.locator("#tab-carriers").focus()
     ui.locator("#tab-carriers").press("Home")
-    assert ui.locator("#tab-http").get_attribute("aria-selected") == "true"
+    assert ui.locator("#tab-ping").get_attribute("aria-selected") == "true"
+    ui.locator("#themeToggle").click()
+    assert ui.locator("html").get_attribute("data-theme") in ("light", "dark")
     ui.locator("#nodes").select_option("one")
     assert "北京" in ui.locator("#heading").inner_text()
     flags["fail"] = True
@@ -140,6 +143,8 @@ def test(page, iframe=False):
     assert "并发任务已满" in ui.locator("#status").inner_text()
     flags["fail"] = False
     flags["fallback"] = True
+    ui.locator("#tab-http").click()
+    ui.locator("#target").fill("example.com")
     ui.locator("#run").click()
     ui.locator("#copybar").wait_for(state="visible")
     assert "未测量" in ui.locator("#output").inner_text() and not ui.locator(".stage").count()
