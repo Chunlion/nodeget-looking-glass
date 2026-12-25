@@ -17,7 +17,7 @@
   };
   let mode = 'ping', nodes = [], shortcuts = [], passcode = '', active = null, initialized = false, report = null, themeLocked = false;
   let session = null, expiryTimer = null, rememberMessage = '';
-  let protectedMode = false, peerJob = null, peerResult = null, peerApplied = null;
+  let protectedMode = false, peerJob = null, peerResult = null, peerApplied = null, peerModeArmed = false;
   const peerModes = new Set(['http','ping','trace','tcp']);
   // Browser-only preferences. This map never survives a lock screen in memory,
   // and its persistent entries are accessed only after protected bootstrap.
@@ -331,7 +331,11 @@
     const allowed = protectedMode && peerModes.has(mode);
     const selected = $('peerNode').value, editing = !$('peerEditor').hidden, saving = peerJob?.kind === 'save';
     const ready = allowed && initialized && Boolean(selected);
+    if (selected) peerModeArmed = true;
     $('peerPanel').hidden = !allowed;
+    $('peerPick').hidden = !allowed || !peerModeArmed;
+    $('modeManual').setAttribute('aria-pressed', String(!peerModeArmed));
+    $('modePeer').setAttribute('aria-pressed', String(peerModeArmed));
     $('peerLookup').disabled = !ready || Boolean(peerJob) || editing;
     $('peerLookup').textContent = peerJob?.kind === 'lookup' ? '查询中…' : '刷新地址';
     $('peerSwap').disabled = $('peerLookup').disabled;
@@ -354,6 +358,20 @@
     $('peerEditor').hidden = true; $('peerEditorName').textContent = ''; $('peerClearConfirm').hidden = true;
     $('peerIn4').value = ''; $('peerIn6').value = ''; editorStatus();
   }
+  function setPeerSource(source) {
+    const labels = {custom:'浏览器入站设置', override:'服务端 PEER_TARGETS', ip:'自动获取'};
+    const text = labels[source] || '';
+    $('peerSource').textContent = text;
+    $('peerSource').hidden = !text;
+  }
+  function normalizeInboundInput(value, family) {
+    let next = String(value || '').trim();
+    if (family === 'ipv6') {
+      const bracketed = /^\[([0-9a-f:.]+)\]$/i.exec(next);
+      if (bracketed) next = bracketed[1];
+    }
+    return next;
+  }
   function cancelPeerLookup() {
     if (!peerJob) return;
     const job = peerJob; peerJob = null; clearTimeout(job.timer); job.controller.abort();
@@ -365,15 +383,16 @@
   }
   function resetPeer(keepSelection = false) {
     cancelPeerLookup(); closePeerEditor(); clearPeerApplied(); peerResult = null;
-    if (!keepSelection) $('peerNode').value = '';
+    if (!keepSelection) { $('peerNode').value = ''; peerModeArmed = false; }
     $('peerAddresses').replaceChildren(); $('peerAddresses').hidden = true;
+    setPeerSource('');
     $('peerHint').textContent = peerDefaultHint; peerStatus();
     refreshPeerControls();
   }
   function drawPeerNodes(keep = false) {
     const source = $('nodes').value, selected = keep ? $('peerNode').value : '';
     const choices = protectedMode ? nodes.filter(n => n.id !== source) : [];
-    $('peerNode').replaceChildren(new Option(choices.length ? '手动输入目标 / 选择探针' : '没有其他在线探针', ''),
+    $('peerNode').replaceChildren(new Option(choices.length ? '选择目标探针' : '没有其他在线探针', ''),
       ...choices.map(n => new Option(n.name + (inbound.has(n.id) ? ' · 自定义入站' : ''),n.id)));
     if (choices.some(n=>n.id===selected)) $('peerNode').value = selected;
     $('peerNode').disabled = !choices.length;
@@ -423,7 +442,7 @@
       const out = {};
       for (const family of ['ipv4','ipv6']) {
         if (!Object.hasOwn(row,family)) continue;
-        const ip = displayedPeerAddress(row[family],family);
+        const ip = displayedPeerAddress(normalizeInboundInput(row[family], family), family);
         if (!ip) return null;
         out[family] = ip;
       }
@@ -482,6 +501,7 @@
       button.addEventListener('click',() => setPeerFamily(family, $('target').value, true)); $('peerAddresses').append(button);
     }
     $('peerAddresses').hidden = false;
+    setPeerSource(data.source);
     $('peerHint').textContent = data.source === 'custom' ?
       '自定义入站 · ' + (volatileInbound.has($('peerNode').value) ? '仅当前页面有效。' : '仅此浏览器保存。') + '地址由你配置，未验证实际入站连通性。' :
       data.source === 'override' ? '管理员预设 · 端口连通性仍取决于目标服务与防火墙。' :
@@ -520,8 +540,16 @@
       if (peerJob === job) { peerJob = null; refreshPeerControls(); }
     }
   }
+  $('modeManual').addEventListener('click',() => {
+    if (!protectedMode || !peerModes.has(mode)) return;
+    peerModeArmed = false; resetPeer();
+  });
+  $('modePeer').addEventListener('click',() => {
+    if (!protectedMode || !initialized || !peerModes.has(mode)) return;
+    peerModeArmed = true; refreshPeerControls(); $('peerNode').focus();
+  });
   $('peerNode').addEventListener('change',() => {
-    if (!$('peerNode').value) resetPeer(); else lookupPeer();
+    if (!$('peerNode').value) { peerModeArmed = true; resetPeer(true); } else lookupPeer();
   });
   $('peerLookup').addEventListener('click',() => { if (!peerJob) lookupPeer(); });
   $('peerSwap').addEventListener('click',() => {
@@ -600,7 +628,7 @@
     e.preventDefault();
     const peer = editorPeer(); if (!peer || peerJob || $('peerEditor').hidden) return;
     const source = $('nodes').value, previous = $('target').value, preferred = peerApplied?.family || null;
-    const override = {}, ipv4 = $('peerIn4').value.trim(), ipv6 = $('peerIn6').value.trim();
+    const override = {}, ipv4 = normalizeInboundInput($('peerIn4').value, 'ipv4'), ipv6 = normalizeInboundInput($('peerIn6').value, 'ipv6');
     if (ipv4) override.ipv4 = ipv4; if (ipv6) override.ipv6 = ipv6;
     if (!ipv4 && !ipv6) { editorStatus('至少填写一个公网 IP；如需删除设置，请使用恢复自动。',true); return; }
     stopRun(); resetResults();

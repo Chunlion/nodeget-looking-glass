@@ -618,6 +618,13 @@ def peer_target_is(page, target):
     expect(page.locator("#target")).to_have_value(target, timeout=5000)
 
 
+def choose_peer(page, peer):
+    if not page.locator("#peerPick").is_visible():
+        page.locator("#modePeer").click()
+        page.locator("#peerPick").wait_for(state="visible")
+    page.locator("#peerNode").select_option(peer)
+
+
 def peer_public_mode(browser):
     context = browser.new_context()
     fixture = PeerFixture(context, protected=False)
@@ -648,7 +655,7 @@ def peer_diagnostics(browser):
 
     # Selecting a target resolves exactly that target once; neither selection nor
     # address-family/mode switches run any diagnosis.
-    page.locator("#peerNode").select_option(PEER_B)
+    choose_peer(page,PEER_B)
     peer_target_is(page, PEER_ADDRESSES[PEER_B]["ipv4"])
     assert fixture.lookups == [{"node": PEER_A, "peer": PEER_B}]
     page.locator("#peerIpv6").click()
@@ -686,7 +693,7 @@ def peer_diagnostics(browser):
     page.locator("#tab-tcp").click()
     assert page.locator("#peerNode").input_value() == ""
     page.locator("#target").fill("example.com:8443")
-    page.locator("#peerNode").select_option(PEER_B)
+    choose_peer(page,PEER_B)
     peer_target_is(page, "192.0.2.20:8443")
     page.locator("#peerIpv6").click()
     peer_target_is(page, "[2001:db8::20]:8443")
@@ -705,7 +712,7 @@ def peer_diagnostics(browser):
     # destination/address even if an old lookup completes after the source change.
     page.locator("#tab-ping").click()
     fixture.held.add("peer")
-    page.locator("#peerNode").select_option(PEER_B)
+    choose_peer(page,PEER_B)
     fixture.wait_lookup(page, PEER_B)
     page.locator("#nodes").select_option(PEER_B)
     assert set(page.locator("#peerNode option").evaluate_all("nodes => nodes.map(n=>n.value)")) == {"", PEER_A, PEER_C}
@@ -715,9 +722,9 @@ def peer_diagnostics(browser):
 
     # Deliberately deliver lookups in reverse order. Destination C must win.
     page.locator("#nodes").select_option(PEER_A)
-    page.locator("#peerNode").select_option(PEER_B)
+    choose_peer(page,PEER_B)
     fixture.wait_lookup(page, PEER_B)
-    page.locator("#peerNode").select_option(PEER_C)
+    choose_peer(page,PEER_C)
     fixture.wait_lookup(page, PEER_C)
     fixture.resolve_lookup(PEER_C)
     peer_target_is(page, "2001:db8::30")
@@ -728,7 +735,7 @@ def peer_diagnostics(browser):
     assert len(fixture.runs) == 1
 
     # Manually entering a target while lookup is in flight preserves that text.
-    page.locator("#peerNode").select_option(PEER_B)
+    choose_peer(page,PEER_B)
     fixture.wait_lookup(page, PEER_B)
     page.locator("#target").fill("example.com")
     fixture.resolve_lookup(PEER_B)
@@ -742,7 +749,7 @@ def peer_diagnostics(browser):
     for code, text in [(403, "节点未允许读取公网 IP。"), (503, "Token 缺少 ip 任务权限。"),
                        (404, "目标节点不可见。"), (422, "目标没有公网地址。"), (504, "查询节点地址超时。")]:
         fixture.peer_errors[PEER_B] = (code, text)
-        page.locator("#peerNode").select_option(PEER_B)
+        choose_peer(page,PEER_B)
         from playwright.sync_api import expect
         expect(page.locator("#peerStatus")).to_contain_text(text, timeout=5000)
         assert page.locator("#run").is_disabled()
@@ -754,7 +761,7 @@ def peer_diagnostics(browser):
 
     # Logout invalidates the pending peer lookup and clears any selected address.
     fixture.held.add("peer")
-    page.locator("#peerNode").select_option(PEER_C)
+    choose_peer(page,PEER_C)
     fixture.wait_lookup(page, PEER_C)
     page.locator("#logout").click()
     page.locator("#access").wait_for(state="visible")
@@ -768,7 +775,7 @@ def peer_diagnostics(browser):
     assert len(fixture.runs) == 1
     fixture.held.clear()
     fixture.sessions.clear()
-    page.locator("#peerNode").select_option(PEER_B)
+    choose_peer(page,PEER_B)
     page.locator("#access").wait_for(state="visible")
     assert_gate(page)
     assert not page.locator("#peerPanel").is_visible()
@@ -782,6 +789,8 @@ def one_peer_only(browser):
     page.goto(ORG+PATH)
     enter_passcode(page, remember=False)
     assert_open(page)
+    page.locator("#modePeer").click()
+    page.locator("#peerPick").wait_for(state="visible")
     assert page.locator("#peerNode").is_disabled()
     assert page.locator("#peerLookup").is_disabled() and page.locator("#peerSwap").is_disabled()
     assert fixture.lookups == [] and fixture.runs == []
@@ -853,15 +862,16 @@ def inbound_settings(browser):
     enter_passcode(page, remember=False)
     assert_open(page)
     page.locator("#nodes").select_option(PEER_A)
-    page.locator("#peerNode").select_option(PEER_B)
+    choose_peer(page,PEER_B)
     peer_target_is(page, "192.0.2.20")
     assert count_auto(fixture) == 1 and not fixture.runs
 
     # Saving addresses requires only the exact custom validation request, not
     # another automatic IP task. The canonical server response is what persists.
     initial_calls = len(fixture.lookups)
-    save_inbound(page, CUSTOM_B["ipv4"], "2606:4700:4700:0:0:0:0:1111")
+    save_inbound(page, "  " + CUSTOM_B["ipv4"] + "  ", "[2606:4700:4700:0:0:0:0:1111]")
     peer_target_is(page, CUSTOM_B["ipv4"])
+    assert page.locator("#peerSource").inner_text() == "浏览器入站设置"
     assert len(fixture.lookups) == initial_calls + 1 and count_auto(fixture) == 1
     assert fixture.lookups[-1]["peer"] == PEER_B and "override" in fixture.lookups[-1]
     assert inbound_preferences(page)[record_for(PEER_B)] == CUSTOM_B
@@ -923,7 +933,7 @@ def inbound_settings(browser):
     fixture.held.add("peer")
     page.locator("#peerSave").click()
     fixture.wait_lookup(page, PEER_B)
-    page.locator("#peerNode").select_option(PEER_C)
+    choose_peer(page,PEER_C)
     fixture.wait_lookup(page, PEER_C)
     fixture.resolve_lookup(PEER_C)
     fixture.resolve_lookup(PEER_B)
@@ -945,7 +955,7 @@ def inbound_settings(browser):
     assert_open(page)
     assert len(fixture.lookups) == count
     page.locator("#nodes").select_option(PEER_A)
-    page.locator("#peerNode").select_option(PEER_B)
+    choose_peer(page,PEER_B)
     peer_target_is(page, CUSTOM_B["ipv4"])
     assert fixture.lookups[-1]["override"] == CUSTOM_B
     assert all(entry["validated"] for entry in page.evaluate("window.__lgInboundReads"))
@@ -955,7 +965,7 @@ def inbound_settings(browser):
     enter_passcode(another, remember=False)
     assert_open(another)
     another.locator("#nodes").select_option(PEER_A)
-    another.locator("#peerNode").select_option(PEER_B)
+    choose_peer(another, PEER_B)
     peer_target_is(another, "192.0.2.20")
     assert fixture.lookups[-1] == {"node":PEER_A,"peer":PEER_B}
     # Keep one other route preference to prove the bulk clear is scoped.
@@ -984,7 +994,7 @@ def inbound_settings(browser):
     enter_passcode(page, remember=False)
     assert_open(page)
     page.locator("#nodes").select_option(PEER_A)
-    page.locator("#peerNode").select_option(PEER_B)
+    choose_peer(page,PEER_B)
     peer_target_is(page,CUSTOM_B["ipv4"])
     open_inbound_editor(page)
     count = len(fixture.lookups)
@@ -994,6 +1004,9 @@ def inbound_settings(browser):
     assert inbound_preferences(page)[record_for(PEER_A)] == CUSTOM_A
     assert page.locator("#peerNode").input_value() == PEER_B
     assert page.locator("#target").input_value() == ""
+    assert page.locator("#run").is_disabled()
+    assert not page.locator("#peerAddresses").is_visible()
+    assert page.locator("#peerSource").inner_text() == ""
     assert len(fixture.lookups) == count, "Clearing custom settings must not silently query an agent"
     page.locator("#peerLookup").click()
     peer_target_is(page,"192.0.2.20")
@@ -1019,7 +1032,18 @@ def inbound_settings(browser):
     assert inbound_preferences(page) == {other_key:{"ipv4":"8.8.8.8"}}
     assert page.evaluate("localStorage.getItem('fixture:keep')") == "yes"
     assert page.locator("#target").input_value() == "" and len(fixture.lookups) == count
+    assert page.locator("#run").is_disabled()
     assert len(fixture.runs) == 1
+
+    # Malformed localStorage must not break bootstrap or leak into the target box.
+    page.evaluate("""(key) => localStorage.setItem(key, '{not-json')""", record_for(PEER_B))
+    page.reload()
+    enter_passcode(page, remember=False)
+    assert_open(page)
+    page.locator("#nodes").select_option(PEER_A)
+    choose_peer(page,PEER_B)
+    peer_target_is(page, "192.0.2.20")
+    assert "自定义入站" not in page.locator("#peerHint").inner_text()
     context.close()
 
 
@@ -1040,13 +1064,13 @@ def inbound_volatile(browser, *, storage_denied=False, http=False):
         enter_passcode(page, remember=False)
     assert_open(page)
     page.locator("#nodes").select_option(PEER_A)
-    page.locator("#peerNode").select_option(PEER_B)
+    choose_peer(page,PEER_B)
     peer_target_is(page,"192.0.2.20")
     save_inbound(page,CUSTOM_B["ipv4"],CUSTOM_B["ipv6"])
     peer_target_is(page,CUSTOM_B["ipv4"])
-    page.locator("#peerNode").select_option(PEER_C)
+    choose_peer(page,PEER_C)
     peer_target_is(page,"2001:db8::30")
-    page.locator("#peerNode").select_option(PEER_B)
+    choose_peer(page,PEER_B)
     peer_target_is(page,CUSTOM_B["ipv4"])
     assert fixture.lookups[-1]["override"] == CUSTOM_B
     if not storage_denied:
@@ -1062,7 +1086,7 @@ def inbound_volatile(browser, *, storage_denied=False, http=False):
         enter_passcode(page, remember=False)
     assert_open(page)
     page.locator("#nodes").select_option(PEER_A)
-    page.locator("#peerNode").select_option(PEER_B)
+    choose_peer(page,PEER_B)
     peer_target_is(page,"192.0.2.20")
     assert fixture.lookups[-1] == {"node":PEER_A,"peer":PEER_B}
     assert not fixture.runs
