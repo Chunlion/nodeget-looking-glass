@@ -71,7 +71,7 @@ handle @lookingGlass {
 | `NODEGET_AGENT_UUIDS` | 强烈建议配置，获授权的 UUID，以逗号分隔或 JSON 数组字符串。多个 UUID 需分别匹配 Token scopes；省略时自动发现需额外全局 `monitoring_uuid: list` 权限，仍建议按探针授权 |
 | `ONLINE_WINDOW_MS` | `90000`，按最近动态上报估计在线；任务通道实际连接由 NodeGet 判定 |
 | `ACCESS_PASSCODE` | 不设置时为公开模式，仅支持管理员预设目标与端口；设置后每次 API 请求通过 `X-LG-Passcode` 认证（口令仅保存在当前页面内存，不使用 Cookie），可诊断严格校验的单个公网目标。通过 HTTPS 使用强随机口令 |
-| `QUICK_TARGETS` | JSON 字符串数组，格式 `[{"label":"Cloudflare","target":"1.1.1.1"}]`；默认 Cloudflare、OpenAI、Netflix、深圳三网 |
+| `QUICK_TARGETS` | JSON 字符串数组，格式 `[{"label":"Cloudflare","target":"1.1.1.1"}]`；默认 Cloudflare、OpenAI、Netflix、安徽联通、深圳联通、深圳移动 |
 | `CARRIER_TARGETS` | 同上格式；默认九个深圳/上海/北京三网参考地址，可按运营权和用途替换 |
 | `PUBLIC_TCP_PORTS` | `80,443`；公开 HTTP 也使用此端口限制，且只允许根路径 |
 | `ASN_ENRICHMENT` | 默认关闭；设为 `ripe`，允许 Worker 将少量缺 ASN 的公网跳点发送给 RIPEstat 补查询（每次路由最多 12 个公网 IP、6 个未知 ASN 查询）。未查询到的值保留未知 |
