@@ -36,6 +36,9 @@ test('public single-target and literal-root guards reject before any agent task'
   for(const t of ['https://1.1.1.1/a/..','https://1.1.1.1/?','https://1.1.1.1:8080','https://www.not-in-presets.net/','http://[::1]/'])await assert.rejects(run('http',t,no,{}));
   await assert.rejects(run('tcp','chatgpt.com:22',no,{}));await assert.rejects(run('trace','8.8.8.8',no,{}));
   assert.equal((await run('tcp','[2606:4700:4700::1111]:443',t=>{assert.deepEqual(t,{tcp_ping:'[2606:4700:4700::1111]:443'});return 1;})).source,'tcp_ping');
+  assert.deepEqual(config({}).quickTargets.map(p=>p.label),['Cloudflare','OpenAI','Netflix','安徽联通','深圳联通','深圳移动']);
+  assert.equal(config({}).quickTargets[3].target,'58.242.2.2');
+  assert.deepEqual(config({}).carriers.map(p=>p.label),['深圳电信','深圳联通','深圳移动','上海电信','上海联通','上海移动','北京电信','北京联通','北京移动']);
   assert.equal(config({}).carriers.length,9);
 });
 test('three-network batch uses operator presets only and still returns ping if trace unavailable',async()=>{

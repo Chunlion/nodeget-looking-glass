@@ -6,8 +6,11 @@ export type Env = {NODEGET_TOKEN?:string;NODEGET_AGENT_UUIDS?:string;ONLINE_WIND
 type Preset={label:string,target:string};
 const quick:Preset[]=[
   {label:'Cloudflare',target:'1.1.1.1'},{label:'OpenAI',target:'chatgpt.com'},{label:'Netflix',target:'www.netflix.com'},
-  {label:'深圳电信',target:'202.96.134.133'},{label:'深圳联通',target:'210.21.196.6'},{label:'深圳移动',target:'120.196.165.24'}];
-const carriers:Preset[]=[...quick.slice(3),{label:'上海电信',target:'202.96.209.133'},{label:'上海联通',target:'210.22.70.3'},{label:'上海移动',target:'211.136.150.66'},{label:'北京电信',target:'219.141.136.10'},{label:'北京联通',target:'202.106.0.20'},{label:'北京移动',target:'221.179.155.161'}];
+  {label:'安徽联通',target:'58.242.2.2'},{label:'深圳联通',target:'210.21.196.6'},{label:'深圳移动',target:'120.196.165.24'}];
+const carriers:Preset[]=[
+  {label:'深圳电信',target:'202.96.134.133'},{label:'深圳联通',target:'210.21.196.6'},{label:'深圳移动',target:'120.196.165.24'},
+  {label:'上海电信',target:'202.96.209.133'},{label:'上海联通',target:'210.22.70.3'},{label:'上海移动',target:'211.136.150.66'},
+  {label:'北京电信',target:'219.141.136.10'},{label:'北京联通',target:'202.106.0.20'},{label:'北京移动',target:'221.179.155.161'}];
 function presets(raw:unknown,fallback:Preset[],max:number):Preset[]{
   if(raw===undefined||raw==='')return fallback;
   try {

@@ -10,4 +10,6 @@
 
 深圳三项来自项目需求。上海三项的起源 AS 分别为上海电信、联通和移动；北京参考：[北京师范大学网络中心](https://info.bnu.edu.cn/cjwd/xywcjwtjd/85717.html)（电信）、[中国教育科研计算机网](https://www.edu.cn/ji_shu_ju_le_bu_1640/20140530/t20140530_1123453_1.shtml)（联通）、[北京移动](https://service.bj.10086.cn/m/mbjyd/kdzz/page9.html)（移动）。起源 AS 不能单独证明物理位置或全程线路类型。可用 `CARRIER_TARGETS` JSON 字符串替换参考地址。
 
+默认快捷目标另含安徽联通 `58.242.2.2`（AS140726，UNICOM AnHui province network），可用 `QUICK_TARGETS` 替换。
+
 公共 DNS 对比固定 Cloudflare 1.1.1.1、Google 8.8.8.8、Quad9 9.9.9.9、阿里云 223.5.5.5、DNSPod 119.29.29.29。
