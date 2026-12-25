@@ -69,43 +69,60 @@
         <p class="sr" id="modeCode">01 / PING</p>
         <h2 class="sr" id="modeTitle">Ping 延迟</h2>
         <p id="modeHelp" class="muted"></p>
+        <div id="peerPanel" class="peer-panel" hidden>
+          <div class="target-mode" id="targetMode" role="group" aria-label="目标方式">
+            <button id="modeManual" type="button" class="segbtn" aria-pressed="true">手动输入</button>
+            <button id="modePeer" type="button" class="segbtn" aria-pressed="false">探针互测</button>
+          </div>
+          <div id="peerPick" class="peer-pick" hidden>
+            <div class="peer-row">
+              <label for="peerNode">目标探针</label>
+              <select id="peerNode" disabled aria-describedby="peerHint"><option value="">选择目标探针</option></select>
+              <button id="peerSwap" type="button" class="secondary" aria-label="互换源探针和目标探针" title="互换源探针和目标探针" disabled>互换</button>
+            </div>
+            <div class="peer-tools">
+              <button id="peerLookup" type="button" class="secondary" disabled>刷新地址</button>
+              <button id="peerSettings" type="button" class="secondary peer-settings" aria-controls="peerEditor" aria-expanded="false" disabled>入站地址</button>
+            </div>
+            <div class="peer-resolved">
+              <div id="peerAddresses" class="peer-addresses" role="group" aria-label="目标探针地址" hidden></div>
+              <span id="peerSource" class="peer-source" hidden></span>
+            </div>
+            <div id="peerStatus" class="peer-status" role="status" hidden></div>
+            <p id="peerHint" class="peer-hint">选择另一在线探针，查询其地址并填入目标。仍需手动开始诊断。</p>
+            <form id="peerEditor" class="peer-editor" aria-labelledby="peerEditorTitle" hidden>
+              <div class="peer-editor-head">
+                <div>
+                  <h3 id="peerEditorTitle">自定义入站地址</h3>
+                  <span id="peerEditorName" class="peer-editor-name"></span>
+                </div>
+                <span class="peer-local">本浏览器</span>
+              </div>
+              <p class="peer-hint">至少填写一个公网 IP。留空的地址族不会从出口补齐，设置仅保存在此浏览器。</p>
+              <div class="peer-editor-fields">
+                <div><label for="peerIn4">IPv4（可选）</label><input id="peerIn4" type="text" spellcheck="false" maxlength="49" autocomplete="off" autocapitalize="off" placeholder="公网 IPv4"></div>
+                <div><label for="peerIn6">IPv6（可选）</label><input id="peerIn6" type="text" spellcheck="false" maxlength="49" autocomplete="off" autocapitalize="off" placeholder="公网 IPv6，可带方括号"></div>
+              </div>
+              <div id="peerEditStatus" class="peer-status" role="status" hidden></div>
+              <div class="peer-editor-actions">
+                <button id="peerSave" class="primary" type="submit">保存</button>
+                <button id="peerRestore" class="secondary peer-restore" type="button">恢复自动获取</button>
+                <button id="peerCancel" class="secondary" type="button">取消</button>
+              </div>
+              <div class="peer-clear-all">
+                <button id="peerClearAll" type="button" class="linkbtn">清除设置</button>
+                <div id="peerClearConfirm" class="peer-clear-confirm" role="group" aria-label="确认清除全部入站地址" hidden>
+                  <span>清除当前 Worker 的全部本地入站地址（含离线探针）？</span>
+                  <button id="peerConfirmClear" class="secondary" type="button">确认清除</button>
+                  <button id="peerAbortClear" class="secondary" type="button">保留</button>
+                </div>
+              </div>
+            </form>
+          </div>
+        </div>
         <form id="runForm"><div class="inputrow"><div id="targetbox" class="targetbox"><label class="sr" id="targetLabel" for="target">诊断目标</label><input id="target" type="text" spellcheck="false" maxlength="2048" autocomplete="off" autocapitalize="off" placeholder="例如：1.1.1.1"></div>
           <button id="run" type="submit" class="primary start" disabled><svg class="play" viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M4.2 2.8v10.4L13 8z"/></svg>开始诊断</button>
           <button id="stop" type="button" class="secondary" hidden>取消</button></div></form>
-        <div id="peerPanel" class="peer-panel" hidden>
-          <div class="peer-row">
-            <label for="peerNode">目标探针</label>
-            <select id="peerNode" disabled aria-describedby="peerHint"><option value="">手动输入目标</option></select>
-            <button id="peerLookup" type="button" class="secondary" disabled>刷新地址</button>
-            <button id="peerSwap" type="button" class="secondary" aria-label="互换源探针和目标探针" title="互换源探针和目标探针" disabled>互换</button>
-            <button id="peerSettings" type="button" class="secondary peer-settings" aria-controls="peerEditor" aria-expanded="false" disabled>入站地址</button>
-          </div>
-          <div id="peerStatus" class="peer-status" role="status" hidden></div>
-          <div id="peerAddresses" class="peer-addresses" role="group" aria-label="目标探针地址" hidden></div>
-          <p id="peerHint" class="peer-hint">选择另一在线探针，查询其地址并填入目标。仍需手动开始诊断。</p>
-          <form id="peerEditor" class="peer-editor" aria-labelledby="peerEditorTitle" hidden>
-            <div class="peer-editor-head"><div><h3 id="peerEditorTitle">自定义入站地址</h3><span id="peerEditorName" class="peer-editor-name"></span></div><span class="peer-local">本浏览器</span></div>
-            <p class="peer-hint">适合入站与出口 IP 不同的探针。至少填写一个公网 IP；留空的地址族不会从出口补齐。不同浏览器不共享设置。</p>
-            <div class="peer-editor-fields">
-              <div><label for="peerIn4">IPv4（可选）</label><input id="peerIn4" type="text" spellcheck="false" maxlength="45" autocomplete="off" autocapitalize="off" placeholder="公网 IPv4 地址"></div>
-              <div><label for="peerIn6">IPv6（可选）</label><input id="peerIn6" type="text" spellcheck="false" maxlength="45" autocomplete="off" autocapitalize="off" placeholder="公网 IPv6 地址"></div>
-            </div>
-            <div id="peerEditStatus" class="peer-status" role="status" hidden></div>
-            <div class="peer-editor-actions">
-              <button id="peerSave" class="primary" type="submit">保存</button>
-              <button id="peerRestore" class="secondary peer-restore" type="button">恢复自动</button>
-              <button id="peerCancel" class="secondary" type="button">取消</button>
-            </div>
-            <div class="peer-clear-all">
-              <button id="peerClearAll" type="button" class="linkbtn">清除此浏览器的全部入站地址</button>
-              <div id="peerClearConfirm" class="peer-clear-confirm" role="group" aria-label="确认清除全部入站地址" hidden>
-                <span>清除当前 Worker 的全部本地入站地址（含离线探针）？</span>
-                <button id="peerConfirmClear" class="secondary" type="button">确认清除</button>
-                <button id="peerAbortClear" class="secondary" type="button">保留</button>
-              </div>
-            </div>
-          </form>
-        </div>
         <div class="presets" id="presets"></div>
       </div>
     </section>

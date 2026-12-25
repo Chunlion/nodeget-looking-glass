@@ -1613,26 +1613,375 @@ var renderPage = () => `<!doctype html>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="color-scheme" content="light dark">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-ipRgT2qEsykfaiUGFSCzGz3eYzUaVLGZb0/MzZpuTgQ='; style-src 'sha256-8jGiZY8w2GmahuXAy0I14pSuZFYfiwVwNJARm/rklxc=' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-cEec6fbSlD5sAvLc6R+ONVfFplcpb/CyrLLYgpgI4ks='; style-src 'sha256-jclf8nozRZslknXrOdl0ISNUboRD6YMiCBM4MCKIFwg=' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'">
   <meta name="referrer" content="no-referrer">
   <title>Looking Glass · NodeGet</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2032%2032%22%3E%3Crect%20x%3D%221.5%22%20y%3D%221.5%22%20width%3D%2229%22%20height%3D%2229%22%20rx%3D%227%22%20fill%3D%22%2309090b%22%20stroke%3D%22%2327272a%22%2F%3E%3Cpath%20d%3D%22M7%2017.5h4.2l2.6-6.4%203.6%2012.2%202.8-7.4H25%22%20fill%3D%22none%22%20stroke%3D%22%23fafafa%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%2F%3E%3C%2Fsvg%3E">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap">
-  <style>:root{color-scheme:light;--bg:#fafafa;--card:#fff;--field:#f4f4f5;--inset:#f4f4f5;--border:#e4e4e7;--hair:#e4e4e7;--ink:#09090b;--muted:#71717a;--sub:#a1a1aa;--btn:#09090b;--btn-ink:#fff;--btn-hover:#27272a;--tab:#f4f4f5;--tab-on:#18181b;--tab-on-ink:#fafafa;--ok:#16a34a;--ok-bg:#f0fdf4;--warn:#b45309;--warn-bg:#fffbeb;--bad:#be123c;--bad-bg:#fff1f2;--fast:#15803d;--medium:#b45309;--slow:#c2410c;--timeout:#a1a1aa;--bar:#e4e4e7;--sans:"Inter",-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans SC",sans-serif;--mono:"JetBrains Mono","Cascadia Mono","Cascadia Code","Consolas","SF Mono","Fira Code",ui-monospace,SFMono-Regular,Menlo,"PingFang SC","Microsoft YaHei",monospace}
-@media (prefers-color-scheme:dark){:root:not([data-theme]){color-scheme:dark;--bg:#09090b;--card:#0f0f12;--field:#111114;--inset:#09090b;--border:rgba(255,255,255,.08);--hair:rgba(255,255,255,.08);--ink:#fafafa;--muted:#a1a1aa;--sub:#71717a;--btn:#fafafa;--btn-ink:#09090b;--btn-hover:#e4e4e7;--tab:transparent;--tab-on:#27272a;--tab-on-ink:#fafafa;--ok:#4ade80;--ok-bg:rgba(74,222,128,.08);--warn:#fbbf24;--warn-bg:rgba(251,191,36,.08);--bad:#fb7185;--bad-bg:rgba(251,113,133,.1);--fast:#4ade80;--medium:#fbbf24;--slow:#fb923c;--timeout:#71717a;--bar:#27272a}}
-:root[data-theme=light]{color-scheme:light;--bg:#fafafa;--card:#fff;--field:#f4f4f5;--inset:#f4f4f5;--border:#e4e4e7;--hair:#e4e4e7;--ink:#09090b;--muted:#71717a;--sub:#a1a1aa;--btn:#09090b;--btn-ink:#fff;--btn-hover:#27272a;--tab:#f4f4f5;--tab-on:#18181b;--tab-on-ink:#fafafa;--ok:#16a34a;--ok-bg:#f0fdf4;--warn:#b45309;--warn-bg:#fffbeb;--bad:#be123c;--bad-bg:#fff1f2;--fast:#15803d;--medium:#b45309;--slow:#c2410c;--timeout:#a1a1aa;--bar:#e4e4e7}
-:root[data-theme=dark]{color-scheme:dark;--bg:#09090b;--card:#0f0f12;--field:#111114;--inset:#09090b;--border:rgba(255,255,255,.08);--hair:rgba(255,255,255,.08);--ink:#fafafa;--muted:#a1a1aa;--sub:#71717a;--btn:#fafafa;--btn-ink:#09090b;--btn-hover:#e4e4e7;--tab:transparent;--tab-on:#27272a;--tab-on-ink:#fafafa;--ok:#4ade80;--ok-bg:rgba(74,222,128,.08);--warn:#fbbf24;--warn-bg:rgba(251,191,36,.08);--bad:#fb7185;--bad-bg:rgba(251,113,133,.1);--fast:#4ade80;--medium:#fbbf24;--slow:#fb923c;--timeout:#71717a;--bar:#27272a}
-*{box-sizing:border-box}html,body{margin:0;min-height:100%;-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale;text-rendering:optimizeLegibility}body{color:var(--ink);background:var(--bg);font:13.5px/1.5 var(--sans);font-variant-numeric:tabular-nums}[hidden]{display:none!important}.shell{width:min(1080px,calc(100% - 40px));margin-inline:auto}.mast{position:sticky;top:0;z-index:5;border-bottom:1px solid var(--border);background:color-mix(in srgb,var(--bg) 92%,transparent);backdrop-filter:blur(10px)}.mastrow,.brand,.mast-tools,.copybar,.foot,.tabs,.inputrow,.presets,.access-row,.result-tools,.carrier-head,.preset{display:flex;align-items:center}.mastrow,.foot,.resulthead,.carrier-head,.console-top{justify-content:space-between}.mastrow{min-height:52px;gap:12px}.brand{gap:8px;min-width:0}.brand-text{display:flex;flex-direction:column;line-height:1.15}.brand-kicker{font:600 10px/1.2 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--sub)}.brand b{font-size:13.5px;letter-spacing:-.02em;font-weight:600}.logo rect{fill:transparent;stroke:var(--ink)}.logo path{fill:none;stroke:var(--ink);stroke-width:2;stroke-linecap:round;stroke-linejoin:round}.mast-tools{gap:8px;min-width:0;flex-shrink:1}.mast-tools button{flex-shrink:0}.iconbtn{width:32px;height:32px;padding:0;border:1px solid var(--border);border-radius:8px;background:var(--card);color:var(--muted);display:grid;place-items:center}.iconbtn svg,.lockmark svg{fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}.icon-moon{display:none}:root[data-theme=dark] .icon-sun{display:none}:root[data-theme=dark] .icon-moon{display:block}@media (prefers-color-scheme:dark){:root:not([data-theme]) .icon-sun{display:none}:root:not([data-theme]) .icon-moon{display:block}}:root[data-theme=light] .icon-sun{display:block}:root[data-theme=light] .icon-moon{display:none}.console,.results{margin-top:16px}.console-top{display:flex;gap:16px;align-items:flex-end;margin-bottom:14px}h1,h2,p{margin:0}h1{font-size:18px;line-height:1.3;letter-spacing:-.03em;font-weight:600;overflow-wrap:anywhere}h2{font-size:14px;line-height:1.35;letter-spacing:-.02em;font-weight:600}.intro,.muted,.access p,.note,.result-sub{color:var(--muted);font-size:12px}.intro{margin-top:4px}.nodebox{min-width:180px}.nodebox label,.targetbox label,#copyFallback label{display:block;margin-bottom:5px;font-size:11px;color:var(--muted)}.live-dot{display:inline-block;width:6px;height:6px;margin:0 6px 1px 0;border-radius:50%;background:var(--ok)}input,select,button,textarea{font:inherit;color:var(--ink)}input,select,textarea{width:100%;background:var(--inset);border:1px solid var(--hair);border-radius:8px;padding:8px 10px}select{padding-right:26px}button{cursor:pointer}button:disabled,select:disabled{opacity:.45;cursor:default}:focus-visible{outline:2px solid var(--ink);outline-offset:2px}.tabs-wrap{position:relative;margin:0 0 12px}.tabs{gap:2px;overflow-x:auto;padding:2px 10px;scrollbar-width:none;-webkit-mask-image:linear-gradient(90deg,transparent,#000 14px,#000 calc(100% - 14px),transparent);mask-image:linear-gradient(90deg,transparent,#000 14px,#000 calc(100% - 14px),transparent)}.tabs::-webkit-scrollbar{display:none}.tab{flex:0 0 auto;white-space:nowrap;border:0;background:var(--tab);color:var(--muted);padding:6px 10px;border-radius:8px;font-size:12.5px;font-weight:500}.tab[aria-selected=true]{background:var(--tab-on);color:var(--tab-on-ink)}.tab:hover{color:var(--ink)}.tab[aria-selected=true]:hover{color:var(--tab-on-ink)}.card{border:1px solid var(--border);border-radius:12px;background:var(--card);padding:16px 18px}.muted{margin:0 0 10px}.scope{min-width:0;overflow:hidden;text-overflow:ellipsis;font-size:11px;color:var(--muted);border:1px solid var(--border);border-radius:999px;padding:3px 8px;background:var(--card);white-space:nowrap}.inputrow{gap:8px;align-items:center}.targetbox{flex:1;min-width:0}.targetbox input{font:13px/1.4 var(--mono);min-height:38px;background:var(--inset)}.primary,.secondary,.linkbtn{display:inline-flex;align-items:center;justify-content:center;gap:6px;font-weight:600;border-radius:8px;padding:8px 12px;white-space:nowrap}.primary{background:var(--btn);color:var(--btn-ink);border:1px solid transparent}.primary:not(:disabled):hover{background:var(--btn-hover)}.play{fill:currentColor;flex:0 0 auto}.secondary,.linkbtn{border:1px solid var(--hair);background:transparent;color:var(--ink)}.secondary:hover,.linkbtn:hover,.preset:hover{border-color:var(--muted)}.start,.inputrow .secondary{min-height:38px}.presets{flex-wrap:wrap;gap:6px;margin-top:10px}.presets:empty{display:none}.preset{gap:8px;border:1px solid var(--border);background:transparent;color:var(--ink);border-radius:8px;font-size:12px;padding:4px 8px}.preset-name{font-weight:500}.preset-value{font:12px var(--mono);color:var(--muted)}.presets small{font-size:12px;color:var(--muted);margin-right:2px}.results{margin-bottom:8px}.resulthead{display:flex;gap:12px;align-items:flex-start;border-bottom:1px solid var(--border);padding-bottom:10px;margin-bottom:12px}.result-copy{min-width:0}.result-sub{margin-top:3px;font-family:var(--sans);font-variant-numeric:tabular-nums}.result-tools{gap:8px;flex-shrink:0}.copybar{gap:6px}.copybar select,.copybar button,.linkbtn{font-size:12px;padding:5px 8px;width:auto}.status{display:inline-flex;align-items:center;gap:6px;max-width:280px;padding:3px 8px;border:1px solid var(--border);border-radius:999px;background:var(--field);color:var(--muted);font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.status:before{content:"";width:6px;height:6px;border-radius:50%;background:var(--sub);flex:0 0 auto}.status.run:before{background:var(--ink);animation:pulse 1s ease-in-out infinite}.status.ok:before{background:var(--ok)}.status.error{border-color:color-mix(in srgb,var(--bad) 35%,var(--border));color:var(--bad);background:var(--bad-bg)}.status.error:before{background:var(--bad)}@keyframes pulse{50%{opacity:.35}}@media (prefers-reduced-motion:reduce){.status.run:before{animation:none}}.idle,.running{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;color:var(--muted);min-height:108px;text-align:center}.idle b,.running b{font:600 11px var(--mono);letter-spacing:.08em;color:var(--sub)}.callout{margin:12px 0;padding:8px 10px;border:1px solid var(--border);border-radius:8px;background:var(--field);color:var(--muted);font-size:12.5px;overflow-wrap:anywhere}.callout.warn{border-color:color-mix(in srgb,var(--warn) 30%,var(--border));background:var(--warn-bg);color:var(--warn)}.gate-shell{min-height:calc(100vh - 120px);display:flex;flex-direction:column;align-items:center;justify-content:center;padding-block:24px}.gate-card,.gate-shell .access{display:grid;width:min(420px,100%);gap:14px;padding:22px 20px}.gate-shell #bootNotice{width:min(420px,100%)}.checking p,.remember-box p{color:var(--muted);font-size:12px;margin:6px 0 0}.remember-box label{display:flex;align-items:center;gap:8px;cursor:pointer;font-size:13px;font-weight:600}.remember-box input{width:16px;height:16px;padding:0;margin:0;accent-color:var(--btn);cursor:pointer}.logout{white-space:nowrap;font-size:12px;padding:6px 9px}#app[hidden]{display:none!important}.lockmark{width:36px;height:36px;border:1px solid var(--border);border-radius:10px;display:grid;place-items:center;color:var(--muted)}.access-row{gap:8px}.access-row input{font-family:var(--mono)}.metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(112px,1fr));gap:8px;margin:0 0 12px}.metric{border:1px solid var(--border);border-radius:10px;padding:9px 10px;min-width:0;background:var(--field)}.metric small{display:block;color:var(--muted);font-size:11px}.metric strong{display:block;margin-top:2px;font:600 14px/1.4 var(--mono);overflow-wrap:anywhere}.metric.lead{background:var(--card);border-color:color-mix(in srgb,var(--ink) 16%,var(--border))}.metric.lead strong{font-size:18px}.metric.ok strong,.num.ok,.badge.ok{color:var(--ok)}.metric.warn strong,.num.warn{color:var(--warn)}.metric.bad strong,.num.bad{color:var(--bad)}.metric.fast strong,.num.fast{color:var(--ink)}.metric.medium strong,.num.medium{color:var(--medium)}.metric.slow strong,.num.slow{color:var(--slow)}.metric.timeout strong,.num.timeout{color:var(--timeout)}.badge{display:inline-flex;align-items:center;border-radius:999px;padding:1px 7px;font:600 11px/1.4 var(--mono);border:1px solid var(--border);background:transparent}.badge.ok{border-color:color-mix(in srgb,var(--ok) 35%,var(--border));background:var(--ok-bg)}.badge.warn{border-color:color-mix(in srgb,var(--warn) 35%,var(--border));background:var(--warn-bg);color:var(--warn)}.badge.bad{border-color:color-mix(in srgb,var(--bad) 35%,var(--border));background:var(--bad-bg);color:var(--bad)}.scroll{max-width:100%;overflow-x:auto;scrollbar-width:thin}table{border-collapse:collapse;width:100%;text-align:left}th,td{padding:7px 8px;border-bottom:1px solid var(--border);vertical-align:middle}th{font-size:11px;color:var(--muted);font-weight:500;white-space:nowrap}td{font:13px/1.45 var(--mono);overflow-wrap:anywhere}table.hops td{overflow-wrap:normal}table.hops td:nth-child(2),table.hops .rtt-val{white-space:nowrap}table.hops td:nth-child(3){font-family:var(--sans)}table.hops td:nth-child(3) .tag{font-family:var(--mono)}tr:last-child td{border-bottom:0}.ttl{color:var(--sub)}.rtt-cell{min-width:148px}.rtt{display:grid;grid-template-columns:minmax(48px,1fr) auto;gap:8px;align-items:center}.rtt svg,.stage svg{width:100%;height:6px;display:block}.rtt-val{font:13px var(--mono);text-align:right;white-space:nowrap}.tag{display:inline-flex;font:600 11px/1.4 var(--mono);white-space:nowrap;border:1px solid var(--border);border-radius:6px;padding:1px 6px;background:transparent;color:var(--muted)}.tag.c0,.tag.c3{color:var(--ink);border-color:color-mix(in srgb,var(--ink) 18%,var(--border))}.tag.c1,.tag.c4{color:var(--ink)}.tag.c2,.tag.c5{color:var(--muted)}.hop-loc{display:block;margin-top:2px;font:12px var(--sans);color:var(--muted)}.stage{display:grid;grid-template-columns:72px 1fr 72px;gap:10px;align-items:center;margin:7px 0;font:12.5px/1.45 var(--mono)}.stage span:last-child{text-align:right}.stage line,.rtt-track{stroke:var(--bar);stroke-width:6}.stage rect,.rtt-fill{fill:var(--ink)}.rtt-fill.medium,.spark-fill.medium{fill:var(--medium)}.rtt-fill.slow,.spark-fill.slow{fill:var(--slow)}.rtt-fill.timeout,.spark-fill.timeout{fill:var(--timeout)}.spark{margin:0 0 12px;padding:10px 10px 8px;border:1px solid var(--border);border-radius:10px;background:var(--field)}.spark-bars,.spark-axis{display:flex;align-items:flex-end}.spark-bars{height:56px;border-bottom:1px solid var(--border);gap:6px}.spark-col{flex:1;min-width:0;height:100%;display:flex;align-items:flex-end;justify-content:center}.spark-col svg{width:min(28px,80%);height:100%;display:block}.spark-axis{margin-top:6px;gap:6px}.spark-axis span{flex:1;text-align:center;font:11px var(--mono);color:var(--sub)}.spark-fill.fast{fill:var(--ink)}.spark-miss,.spark-axis .spark-miss{color:var(--bad)}.carriers{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}.carrier{border:1px solid var(--border);border-radius:10px;padding:10px;background:var(--field);min-width:0}.carrier h3{margin:0;font-size:13px;font-weight:600}.carrier-list{display:flex;flex-direction:column;gap:8px;margin-top:8px}.carrier-row{padding:8px 0 0;border-top:1px solid var(--border)}.carrier-row:first-child{border-top:0;padding-top:0}.carrier-city{font-size:12px;color:var(--muted)}.carrier-stats{display:flex;justify-content:space-between;gap:8px;margin-top:2px;font:600 13px var(--mono)}.path{margin-top:3px;font:12px/1.4 var(--mono);color:var(--muted);overflow-wrap:anywhere}.note{margin:8px 0}.foot{padding:16px 0 24px;gap:10px;border-top:1px solid var(--border);margin-top:18px;font-size:12px;color:var(--sub)}.sr{position:absolute;height:1px;width:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}textarea{font-family:var(--mono)}#copyFallback{margin-top:12px}@media(max-width:860px){.carriers{grid-template-columns:1fr}.console-top{flex-direction:column;align-items:stretch}.nodebox{min-width:0}}@media(max-width:700px){.shell{width:calc(100% - 20px)}.card{padding:14px 12px}.scope{max-width:42vw;overflow:hidden;text-overflow:ellipsis}.foot,.access-row,.inputrow,.resulthead{flex-wrap:wrap}.access-row input,.targetbox,.start{flex:1 1 100%}.copybar{flex-wrap:wrap;justify-content:flex-end}.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.stage{grid-template-columns:60px 1fr 64px;gap:6px}.result-tools{width:100%;justify-content:space-between}table.hops thead{display:none}table.hops,table.hops tbody,table.hops tr,table.hops td{display:block;width:100%}table.hops tr{padding:8px 0;border-bottom:1px solid var(--border)}table.hops td{border:0;padding:2px 0}table.hops .rtt{grid-template-columns:auto;justify-content:start}table.hops .rtt svg{display:none}}
+  <style>:root {
+  color-scheme: light;
+  --bg: #fafafa;
+  --card: #fff;
+  --field: #f4f4f5;
+  --inset: #f4f4f5;
+  --border: #e4e4e7;
+  --hair: #e4e4e7;
+  --ink: #09090b;
+  --muted: #71717a;
+  --sub: #a1a1aa;
+  --btn: #09090b;
+  --btn-ink: #fff;
+  --btn-hover: #27272a;
+  --tab: #f4f4f5;
+  --tab-on: #18181b;
+  --tab-on-ink: #fafafa;
+  --ok: #16a34a;
+  --ok-bg: #f0fdf4;
+  --warn: #b45309;
+  --warn-bg: #fffbeb;
+  --bad: #be123c;
+  --bad-bg: #fff1f2;
+  --fast: #15803d;
+  --medium: #b45309;
+  --slow: #c2410c;
+  --timeout: #a1a1aa;
+  --bar: #e4e4e7;
+  --sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", sans-serif;
+  --mono: "JetBrains Mono", "Cascadia Mono", "Cascadia Code", "Consolas", "SF Mono", "Fira Code", ui-monospace, SFMono-Regular, Menlo, "PingFang SC", "Microsoft YaHei", monospace;
+  --ctl: 38px;
+  --radius: 8px;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) {
+    color-scheme: dark;
+    --bg: #09090b;
+    --card: #0f0f12;
+    --field: #111114;
+    --inset: #09090b;
+    --border: rgba(255, 255, 255, .08);
+    --hair: rgba(255, 255, 255, .08);
+    --ink: #fafafa;
+    --muted: #a1a1aa;
+    --sub: #71717a;
+    --btn: #fafafa;
+    --btn-ink: #09090b;
+    --btn-hover: #e4e4e7;
+    --tab: transparent;
+    --tab-on: #27272a;
+    --tab-on-ink: #fafafa;
+    --ok: #4ade80;
+    --ok-bg: rgba(74, 222, 128, .08);
+    --warn: #fbbf24;
+    --warn-bg: rgba(251, 191, 36, .08);
+    --bad: #fb7185;
+    --bad-bg: rgba(251, 113, 133, .1);
+    --fast: #4ade80;
+    --medium: #fbbf24;
+    --slow: #fb923c;
+    --timeout: #71717a;
+    --bar: #27272a;
+  }
+}
+:root[data-theme=light] {
+  color-scheme: light;
+  --bg: #fafafa;
+  --card: #fff;
+  --field: #f4f4f5;
+  --inset: #f4f4f5;
+  --border: #e4e4e7;
+  --hair: #e4e4e7;
+  --ink: #09090b;
+  --muted: #71717a;
+  --sub: #a1a1aa;
+  --btn: #09090b;
+  --btn-ink: #fff;
+  --btn-hover: #27272a;
+  --tab: #f4f4f5;
+  --tab-on: #18181b;
+  --tab-on-ink: #fafafa;
+  --ok: #16a34a;
+  --ok-bg: #f0fdf4;
+  --warn: #b45309;
+  --warn-bg: #fffbeb;
+  --bad: #be123c;
+  --bad-bg: #fff1f2;
+  --fast: #15803d;
+  --medium: #b45309;
+  --slow: #c2410c;
+  --timeout: #a1a1aa;
+  --bar: #e4e4e7;
+}
+:root[data-theme=dark] {
+  color-scheme: dark;
+  --bg: #09090b;
+  --card: #0f0f12;
+  --field: #111114;
+  --inset: #09090b;
+  --border: rgba(255, 255, 255, .08);
+  --hair: rgba(255, 255, 255, .08);
+  --ink: #fafafa;
+  --muted: #a1a1aa;
+  --sub: #71717a;
+  --btn: #fafafa;
+  --btn-ink: #09090b;
+  --btn-hover: #e4e4e7;
+  --tab: transparent;
+  --tab-on: #27272a;
+  --tab-on-ink: #fafafa;
+  --ok: #4ade80;
+  --ok-bg: rgba(74, 222, 128, .08);
+  --warn: #fbbf24;
+  --warn-bg: rgba(251, 191, 36, .08);
+  --bad: #fb7185;
+  --bad-bg: rgba(251, 113, 133, .1);
+  --fast: #4ade80;
+  --medium: #fbbf24;
+  --slow: #fb923c;
+  --timeout: #71717a;
+  --bar: #27272a;
+}
 
-/* A peer lookup only fills the ordinary target field; the run button remains the sole diagnostic trigger. */
-.peer-panel{display:grid;gap:7px;margin-top:12px;padding-top:12px;border-top:1px solid var(--hair);min-width:0}.peer-row{display:flex;align-items:center;gap:8px;min-width:0}.peer-row label{flex:none;color:var(--muted);font-size:12px}.peer-row select{flex:1;min-width:0;width:auto;max-width:340px}.peer-row button{flex:none;font-size:12px;padding:8px 10px}.peer-hint,.peer-status{font-size:12px;color:var(--muted);overflow-wrap:anywhere;margin:0}.peer-status.error{color:var(--bad)}.peer-addresses{display:flex;flex-wrap:wrap;gap:6px;min-width:0}.peer-addresses button{max-width:100%;overflow-wrap:anywhere;white-space:normal;display:inline-flex;align-items:center;flex-wrap:wrap;gap:6px;text-align:left}.peer-addresses button[aria-pressed=true]{border-color:var(--btn);background:var(--tab-on);color:var(--tab-on-ink)}.peer-family{font-size:11px;font-weight:600}.peer-address{font-family:var(--mono);font-size:12px}.peer-row button:disabled{opacity:.55}@media(max-width:500px){.peer-row{flex-wrap:wrap}.peer-row label{flex-basis:100%}.peer-row select{max-width:none;flex:1 1 0}.peer-addresses button{font-size:11px}}
+* { box-sizing: border-box; }
+html, body { margin: 0; min-height: 100%; -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; text-rendering: optimizeLegibility; }
+body { color: var(--ink); background: var(--bg); font: 13.5px/1.5 var(--sans); font-variant-numeric: tabular-nums; }
+[hidden] { display: none !important; }
+.shell { width: min(1080px, calc(100% - 40px)); margin-inline: auto; }
+.mast { position: sticky; top: 0; z-index: 5; border-bottom: 1px solid var(--border); background: color-mix(in srgb, var(--bg) 92%, transparent); backdrop-filter: blur(10px); }
+.mastrow, .brand, .mast-tools, .copybar, .foot, .tabs, .inputrow, .presets, .access-row, .result-tools, .carrier-head, .preset, .target-mode, .peer-tools, .peer-resolved, .peer-editor-actions { display: flex; align-items: center; }
+.mastrow, .foot, .resulthead, .carrier-head, .console-top, .peer-editor-head { justify-content: space-between; }
+.mastrow { min-height: 52px; gap: 12px; }
+.brand { gap: 8px; min-width: 0; }
+.brand-text { display: flex; flex-direction: column; line-height: 1.15; min-width: 0; }
+.brand-kicker { font: 600 10px/1.2 var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--sub); }
+.brand b { font-size: 13.5px; letter-spacing: -.02em; font-weight: 600; white-space: nowrap; }
+.logo rect { fill: transparent; stroke: var(--ink); }
+.logo path { fill: none; stroke: var(--ink); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.mast-tools { gap: 8px; min-width: 0; flex-shrink: 1; }
+.mast-tools button { flex-shrink: 0; }
+.iconbtn { width: 32px; height: 32px; padding: 0; border: 1px solid var(--border); border-radius: var(--radius); background: var(--card); color: var(--muted); display: grid; place-items: center; }
+.iconbtn svg, .lockmark svg { fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.icon-moon { display: none; }
+:root[data-theme=dark] .icon-sun { display: none; }
+:root[data-theme=dark] .icon-moon { display: block; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) .icon-sun { display: none; }
+  :root:not([data-theme]) .icon-moon { display: block; }
+}
+:root[data-theme=light] .icon-sun { display: block; }
+:root[data-theme=light] .icon-moon { display: none; }
 
-/* Inbound preferences stay collapsed to keep the diagnosis console compact. */
-.peer-settings.configured{border-color:var(--ok);color:var(--ok)}.peer-editor{display:grid;gap:12px;padding:14px 15px;border:1px solid var(--hair);border-radius:10px;background:var(--field);margin-top:3px;min-width:0}.peer-editor-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}.peer-editor h3{margin:0 0 3px;font-size:14px;font-weight:600}.peer-editor-name{font-size:12px;color:var(--muted);overflow-wrap:anywhere}.peer-local{flex:none;padding:2px 7px;border:1px solid var(--hair);border-radius:999px;color:var(--muted);font-size:11px}.peer-editor-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 12px}.peer-editor-fields label{font-size:12px;color:var(--muted);display:block;margin-bottom:5px}.peer-editor-fields input{font-family:var(--mono);min-width:0}.peer-editor-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.peer-editor-actions button{font-size:12px}.peer-editor-actions .peer-restore{margin-left:auto}.peer-editor[aria-busy=true]{cursor:progress}@media(max-width:500px){.peer-row select{flex:1 1 100%;max-width:none}.peer-row>button{flex:0 0 auto}.peer-editor-fields{grid-template-columns:minmax(0,1fr)}.peer-editor{padding:12px}.peer-editor-actions .peer-restore{margin-left:auto}}
+.console, .results { margin-top: 16px; }
+.console-top { display: flex; gap: 16px; align-items: flex-end; margin-bottom: 14px; }
+h1, h2, h3, p { margin: 0; }
+h1 { font-size: 18px; line-height: 1.3; letter-spacing: -.03em; font-weight: 600; overflow-wrap: anywhere; }
+h2 { font-size: 14px; line-height: 1.35; letter-spacing: -.02em; font-weight: 600; }
+.intro, .muted, .access p, .note, .result-sub { color: var(--muted); font-size: 12px; }
+.intro { margin-top: 4px; }
+.nodebox { min-width: 196px; }
+.nodebox label, .targetbox label, #copyFallback label, .peer-row label, .peer-editor-fields label { display: block; margin-bottom: 5px; font-size: 11px; color: var(--muted); }
+.live-dot { display: inline-block; width: 6px; height: 6px; margin: 0 6px 1px 0; border-radius: 50%; background: var(--ok); }
+input, select, button, textarea { font: inherit; color: var(--ink); }
+input, select, textarea { width: 100%; background: var(--inset); border: 1px solid var(--hair); border-radius: var(--radius); padding: 8px 10px; min-height: var(--ctl); }
+select { padding-right: 26px; }
+button { cursor: pointer; }
+button:disabled, select:disabled { opacity: .45; cursor: default; }
+:focus-visible { outline: 2px solid color-mix(in srgb, var(--ink) 55%, transparent); outline-offset: 2px; }
+.tabs-wrap { position: relative; margin: 0 0 12px; }
+.tabs { gap: 2px; overflow-x: auto; padding: 2px 10px; scrollbar-width: none; -webkit-mask-image: linear-gradient(90deg, transparent, #000 14px, #000 calc(100% - 14px), transparent); mask-image: linear-gradient(90deg, transparent, #000 14px, #000 calc(100% - 14px), transparent); }
+.tabs::-webkit-scrollbar { display: none; }
+.tab { flex: 0 0 auto; white-space: nowrap; border: 0; background: var(--tab); color: var(--muted); padding: 6px 10px; border-radius: var(--radius); font-size: 12.5px; font-weight: 500; min-height: 32px; }
+.tab[aria-selected=true] { background: var(--tab-on); color: var(--tab-on-ink); }
+.tab:hover { color: var(--ink); }
+.tab[aria-selected=true]:hover { color: var(--tab-on-ink); }
+.card { border: 1px solid var(--border); border-radius: 12px; background: var(--card); padding: 16px 18px; }
+.muted { margin: 0 0 12px; }
+.scope { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 11px; color: var(--muted); border: 1px solid var(--border); border-radius: 999px; padding: 3px 8px; background: var(--card); white-space: nowrap; }
+.inputrow { gap: 8px; align-items: stretch; }
+.targetbox { flex: 1; min-width: 0; }
+.targetbox input { font: 13px/1.4 var(--mono); min-height: var(--ctl); background: var(--inset); }
+.primary, .secondary, .linkbtn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; font-weight: 600; border-radius: var(--radius); padding: 8px 12px; white-space: nowrap; min-height: var(--ctl); }
+.primary { background: var(--btn); color: var(--btn-ink); border: 1px solid transparent; }
+.primary:not(:disabled):hover { background: var(--btn-hover); }
+.play { fill: currentColor; flex: 0 0 auto; }
+.secondary, .linkbtn { border: 1px solid var(--hair); background: transparent; color: var(--ink); }
+.secondary:hover, .linkbtn:hover, .preset:hover { border-color: var(--muted); }
+.start, .inputrow .secondary { min-height: var(--ctl); }
+.start { padding-inline: 14px; }
+.presets { flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+.presets:empty { display: none; }
+.preset { gap: 8px; border: 1px solid var(--border); background: transparent; color: var(--ink); border-radius: var(--radius); font-size: 12px; padding: 5px 8px; min-height: 30px; }
+.preset-name { font-weight: 500; }
+.preset-value { font: 12px var(--mono); color: var(--muted); }
+.presets small { font-size: 12px; color: var(--muted); margin-right: 2px; align-self: center; }
 
-.peer-clear-all{border-top:1px solid var(--hair);padding-top:8px}.peer-clear-all>.linkbtn{border:none;padding:2px 0;color:var(--muted);font-size:11px;font-weight:400;text-decoration:underline;text-underline-offset:2px}.peer-clear-confirm{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:8px;color:var(--warn);font-size:12px}.peer-clear-confirm span{flex:1 1 200px}.peer-clear-confirm .secondary{font-size:12px;padding:4px 8px}
+.results { margin-bottom: 8px; }
+.resulthead { display: flex; gap: 12px; align-items: flex-start; border-bottom: 1px solid var(--border); padding-bottom: 10px; margin-bottom: 12px; }
+.result-copy { min-width: 0; }
+.result-sub { margin-top: 3px; font-family: var(--sans); font-variant-numeric: tabular-nums; }
+.result-tools { gap: 8px; flex-shrink: 0; }
+.copybar { gap: 6px; }
+.copybar select, .copybar button, .linkbtn { font-size: 12px; padding: 5px 8px; width: auto; min-height: 30px; }
+.status { display: inline-flex; align-items: center; gap: 6px; max-width: 280px; padding: 3px 8px; border: 1px solid var(--border); border-radius: 999px; background: var(--field); color: var(--muted); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.status:before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--sub); flex: 0 0 auto; }
+.status.run:before { background: var(--ink); animation: pulse 1s ease-in-out infinite; }
+.status.ok:before { background: var(--ok); }
+.status.error { border-color: color-mix(in srgb, var(--bad) 35%, var(--border)); color: var(--bad); background: var(--bad-bg); }
+.status.error:before { background: var(--bad); }
+@keyframes pulse { 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .status.run:before { animation: none; } }
+.idle, .running { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; color: var(--muted); min-height: 108px; text-align: center; }
+.idle b, .running b { font: 600 11px var(--mono); letter-spacing: .08em; color: var(--sub); }
+.callout { margin: 12px 0; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--field); color: var(--muted); font-size: 12.5px; overflow-wrap: anywhere; }
+.callout.warn { border-color: color-mix(in srgb, var(--warn) 30%, var(--border)); background: var(--warn-bg); color: var(--warn); }
+.gate-shell { min-height: calc(100vh - 120px); display: flex; flex-direction: column; align-items: center; justify-content: center; padding-block: 24px; }
+.gate-card, .gate-shell .access { display: grid; width: min(420px, 100%); gap: 14px; padding: 22px 20px; }
+.gate-shell #bootNotice { width: min(420px, 100%); }
+.checking p, .remember-box p { color: var(--muted); font-size: 12px; margin: 6px 0 0; }
+.remember-box label { display: flex; align-items: center; gap: 8px; cursor: pointer; font-size: 13px; font-weight: 600; }
+.remember-box input { width: 16px; height: 16px; min-height: 16px; padding: 0; margin: 0; accent-color: var(--btn); cursor: pointer; }
+.logout { white-space: nowrap; font-size: 12px; padding: 6px 9px; min-height: 32px; }
+#app[hidden] { display: none !important; }
+.lockmark { width: 36px; height: 36px; border: 1px solid var(--border); border-radius: 10px; display: grid; place-items: center; color: var(--muted); }
+.access-row { gap: 8px; }
+.access-row input { font-family: var(--mono); }
+.metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(112px, 1fr)); gap: 8px; margin: 0 0 12px; }
+.metric { border: 1px solid var(--border); border-radius: 10px; padding: 9px 10px; min-width: 0; background: var(--field); }
+.metric small { display: block; color: var(--muted); font-size: 11px; }
+.metric strong { display: block; margin-top: 2px; font: 600 14px/1.4 var(--mono); overflow-wrap: anywhere; }
+.metric.lead { background: var(--card); border-color: color-mix(in srgb, var(--ink) 16%, var(--border)); }
+.metric.lead strong { font-size: 18px; }
+.metric.ok strong, .num.ok, .badge.ok { color: var(--ok); }
+.metric.warn strong, .num.warn { color: var(--warn); }
+.metric.bad strong, .num.bad { color: var(--bad); }
+.metric.fast strong, .num.fast { color: var(--ink); }
+.metric.medium strong, .num.medium { color: var(--medium); }
+.metric.slow strong, .num.slow { color: var(--slow); }
+.metric.timeout strong, .num.timeout { color: var(--timeout); }
+.badge { display: inline-flex; align-items: center; border-radius: 999px; padding: 1px 7px; font: 600 11px/1.4 var(--mono); border: 1px solid var(--border); background: transparent; }
+.badge.ok { border-color: color-mix(in srgb, var(--ok) 35%, var(--border)); background: var(--ok-bg); }
+.badge.warn { border-color: color-mix(in srgb, var(--warn) 35%, var(--border)); background: var(--warn-bg); color: var(--warn); }
+.badge.bad { border-color: color-mix(in srgb, var(--bad) 35%, var(--border)); background: var(--bad-bg); color: var(--bad); }
+.scroll { max-width: 100%; overflow-x: auto; scrollbar-width: thin; }
+table { border-collapse: collapse; width: 100%; text-align: left; }
+th, td { padding: 7px 8px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+th { font-size: 11px; color: var(--muted); font-weight: 500; white-space: nowrap; }
+td { font: 13px/1.45 var(--mono); overflow-wrap: anywhere; }
+table.hops td { overflow-wrap: normal; }
+table.hops td:nth-child(2), table.hops .rtt-val { white-space: nowrap; }
+table.hops td:nth-child(3) { font-family: var(--sans); }
+table.hops td:nth-child(3) .tag { font-family: var(--mono); }
+tr:last-child td { border-bottom: 0; }
+.ttl { color: var(--sub); }
+.rtt-cell { min-width: 148px; }
+.rtt { display: grid; grid-template-columns: minmax(48px, 1fr) auto; gap: 8px; align-items: center; }
+.rtt svg, .stage svg { width: 100%; height: 6px; display: block; }
+.rtt-val { font: 13px var(--mono); text-align: right; white-space: nowrap; }
+.tag { display: inline-flex; font: 600 11px/1.4 var(--mono); white-space: nowrap; border: 1px solid var(--border); border-radius: 6px; padding: 1px 6px; background: transparent; color: var(--muted); }
+.tag.c0, .tag.c3 { color: var(--ink); border-color: color-mix(in srgb, var(--ink) 18%, var(--border)); }
+.tag.c1, .tag.c4 { color: var(--ink); }
+.tag.c2, .tag.c5 { color: var(--muted); }
+.hop-loc { display: block; margin-top: 2px; font: 12px var(--sans); color: var(--muted); }
+.stage { display: grid; grid-template-columns: 72px 1fr 72px; gap: 10px; align-items: center; margin: 7px 0; font: 12.5px/1.45 var(--mono); }
+.stage span:last-child { text-align: right; }
+.stage line, .rtt-track { stroke: var(--bar); stroke-width: 6; }
+.stage rect, .rtt-fill { fill: var(--ink); }
+.rtt-fill.medium, .spark-fill.medium { fill: var(--medium); }
+.rtt-fill.slow, .spark-fill.slow { fill: var(--slow); }
+.rtt-fill.timeout, .spark-fill.timeout { fill: var(--timeout); }
+.spark { margin: 0 0 12px; padding: 10px 10px 8px; border: 1px solid var(--border); border-radius: 10px; background: var(--field); }
+.spark-bars, .spark-axis { display: flex; align-items: flex-end; }
+.spark-bars { height: 56px; border-bottom: 1px solid var(--border); gap: 6px; }
+.spark-col { flex: 1; min-width: 0; height: 100%; display: flex; align-items: flex-end; justify-content: center; }
+.spark-col svg { width: min(28px, 80%); height: 100%; display: block; }
+.spark-axis { margin-top: 6px; gap: 6px; }
+.spark-axis span { flex: 1; text-align: center; font: 11px var(--mono); color: var(--sub); }
+.spark-fill.fast { fill: var(--ink); }
+.spark-miss, .spark-axis .spark-miss { color: var(--bad); }
+.carriers { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.carrier { border: 1px solid var(--border); border-radius: 10px; padding: 10px; background: var(--field); min-width: 0; }
+.carrier h3 { margin: 0; font-size: 13px; font-weight: 600; }
+.carrier-list { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
+.carrier-row { padding: 8px 0 0; border-top: 1px solid var(--border); }
+.carrier-row:first-child { border-top: 0; padding-top: 0; }
+.carrier-city { font-size: 12px; color: var(--muted); }
+.carrier-stats { display: flex; justify-content: space-between; gap: 8px; margin-top: 2px; font: 600 13px var(--mono); }
+.path { margin-top: 3px; font: 12px/1.4 var(--mono); color: var(--muted); overflow-wrap: anywhere; }
+.note { margin: 8px 0; }
+.foot { padding: 16px 0 24px; gap: 10px; border-top: 1px solid var(--border); margin-top: 18px; font-size: 12px; color: var(--sub); }
+.sr { position: absolute; height: 1px; width: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+textarea { font-family: var(--mono); }
+#copyFallback { margin-top: 12px; }
+
+/* Peer diagnostics stay grouped above the shared target/start row. */
+.peer-panel { display: grid; gap: 10px; margin: 0 0 12px; min-width: 0; }
+.target-mode { gap: 0; width: fit-content; max-width: 100%; padding: 3px; border: 1px solid var(--hair); border-radius: 10px; background: var(--field); }
+.segbtn { border: 0; background: transparent; color: var(--muted); min-height: 30px; padding: 5px 12px; border-radius: 7px; font-size: 12.5px; font-weight: 600; }
+.segbtn[aria-pressed=true] { background: var(--tab-on); color: var(--tab-on-ink); }
+.segbtn:hover { color: var(--ink); }
+.segbtn[aria-pressed=true]:hover { color: var(--tab-on-ink); }
+.peer-pick { display: grid; gap: 10px; min-width: 0; padding: 12px; border: 1px solid var(--hair); border-radius: 10px; background: var(--field); }
+.peer-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 8px; min-width: 0; }
+.peer-row label { margin: 0 0 6px; grid-column: 1 / -1; }
+.peer-row select { min-width: 0; width: 100%; background: var(--card); }
+.peer-row .secondary { justify-self: end; }
+.peer-row .secondary, .peer-tools .secondary { font-size: 12px; padding: 8px 10px; }
+.peer-tools { gap: 8px; flex-wrap: wrap; }
+.peer-resolved { gap: 8px; flex-wrap: wrap; min-width: 0; }
+.peer-hint, .peer-status { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; margin: 0; }
+.peer-status.error { color: var(--bad); }
+.peer-addresses { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.peer-addresses button { max-width: 100%; overflow-wrap: anywhere; white-space: normal; display: inline-flex; align-items: center; flex-wrap: wrap; gap: 6px; text-align: left; min-height: 32px; background: var(--card); }
+.peer-addresses button[aria-pressed=true] { border-color: var(--btn); background: var(--tab-on); color: var(--tab-on-ink); }
+.peer-family { font-size: 11px; font-weight: 600; }
+.peer-address { font-family: var(--mono); font-size: 12px; }
+.peer-source { display: inline-flex; align-items: center; min-height: 24px; padding: 2px 8px; border: 1px solid var(--hair); border-radius: 999px; color: var(--muted); font-size: 11px; background: var(--card); }
+.peer-settings.configured { border-color: var(--ink); color: var(--ink); }
+.peer-editor { display: grid; gap: 10px; padding: 12px; border: 1px solid var(--hair); border-radius: 10px; background: var(--card); min-width: 0; }
+.peer-editor-head { display: flex; align-items: flex-start; gap: 12px; }
+.peer-editor h3 { margin: 0 0 2px; font-size: 13px; font-weight: 600; }
+.peer-editor-name { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+.peer-local { flex: none; padding: 2px 7px; border: 1px solid var(--hair); border-radius: 999px; color: var(--muted); font-size: 11px; }
+.peer-editor-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 12px; }
+.peer-editor-fields input { font-family: var(--mono); min-width: 0; background: var(--inset); }
+.peer-editor-actions { gap: 8px; flex-wrap: wrap; }
+.peer-editor-actions button { font-size: 12px; }
+.peer-editor[aria-busy=true] { cursor: progress; }
+.peer-clear-all { display: flex; flex-direction: column; gap: 8px; }
+.peer-clear-all > .linkbtn { align-self: flex-start; border: none; padding: 0; min-height: 0; color: var(--muted); font-size: 12px; font-weight: 500; }
+.peer-clear-confirm { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; color: var(--warn); font-size: 12px; }
+.peer-clear-confirm span { flex: 1 1 200px; }
+.peer-clear-confirm .secondary { font-size: 12px; padding: 4px 8px; min-height: 28px; }
+
+@media (max-width: 860px) {
+  .carriers { grid-template-columns: 1fr; }
+  .console-top { flex-direction: column; align-items: stretch; }
+  .nodebox { min-width: 0; }
+}
+@media (max-width: 700px) {
+  .shell { width: calc(100% - 20px); }
+  .card { padding: 14px 12px; }
+  .scope { max-width: 34vw; }
+  .brand-kicker { display: none; }
+  .foot, .access-row, .inputrow, .resulthead { flex-wrap: wrap; }
+  .access-row input, .targetbox, .start { flex: 1 1 100%; }
+  .copybar { flex-wrap: wrap; justify-content: flex-end; }
+  .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .stage { grid-template-columns: 60px 1fr 64px; gap: 6px; }
+  .result-tools { width: 100%; justify-content: space-between; }
+  table.hops thead { display: none; }
+  table.hops, table.hops tbody, table.hops tr, table.hops td { display: block; width: 100%; }
+  table.hops tr { padding: 8px 0; border-bottom: 1px solid var(--border); }
+  table.hops td { border: 0; padding: 2px 0; }
+  table.hops .rtt { grid-template-columns: auto; justify-content: start; }
+  table.hops .rtt svg { display: none; }
+  .peer-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .peer-resolved { align-items: flex-start; }
+  .peer-editor-fields { grid-template-columns: minmax(0, 1fr); }
+  .target-mode { width: 100%; }
+  .segbtn { flex: 1; }
+}
 </style>
 </head>
 <body>
@@ -1691,43 +2040,60 @@ var renderPage = () => `<!doctype html>
         <p class="sr" id="modeCode">01 / PING</p>
         <h2 class="sr" id="modeTitle">Ping 延迟</h2>
         <p id="modeHelp" class="muted"></p>
+        <div id="peerPanel" class="peer-panel" hidden>
+          <div class="target-mode" id="targetMode" role="group" aria-label="目标方式">
+            <button id="modeManual" type="button" class="segbtn" aria-pressed="true">手动输入</button>
+            <button id="modePeer" type="button" class="segbtn" aria-pressed="false">探针互测</button>
+          </div>
+          <div id="peerPick" class="peer-pick" hidden>
+            <div class="peer-row">
+              <label for="peerNode">目标探针</label>
+              <select id="peerNode" disabled aria-describedby="peerHint"><option value="">选择目标探针</option></select>
+              <button id="peerSwap" type="button" class="secondary" aria-label="互换源探针和目标探针" title="互换源探针和目标探针" disabled>互换</button>
+            </div>
+            <div class="peer-tools">
+              <button id="peerLookup" type="button" class="secondary" disabled>刷新地址</button>
+              <button id="peerSettings" type="button" class="secondary peer-settings" aria-controls="peerEditor" aria-expanded="false" disabled>入站地址</button>
+            </div>
+            <div class="peer-resolved">
+              <div id="peerAddresses" class="peer-addresses" role="group" aria-label="目标探针地址" hidden></div>
+              <span id="peerSource" class="peer-source" hidden></span>
+            </div>
+            <div id="peerStatus" class="peer-status" role="status" hidden></div>
+            <p id="peerHint" class="peer-hint">选择另一在线探针，查询其地址并填入目标。仍需手动开始诊断。</p>
+            <form id="peerEditor" class="peer-editor" aria-labelledby="peerEditorTitle" hidden>
+              <div class="peer-editor-head">
+                <div>
+                  <h3 id="peerEditorTitle">自定义入站地址</h3>
+                  <span id="peerEditorName" class="peer-editor-name"></span>
+                </div>
+                <span class="peer-local">本浏览器</span>
+              </div>
+              <p class="peer-hint">至少填写一个公网 IP。留空的地址族不会从出口补齐，设置仅保存在此浏览器。</p>
+              <div class="peer-editor-fields">
+                <div><label for="peerIn4">IPv4（可选）</label><input id="peerIn4" type="text" spellcheck="false" maxlength="49" autocomplete="off" autocapitalize="off" placeholder="公网 IPv4"></div>
+                <div><label for="peerIn6">IPv6（可选）</label><input id="peerIn6" type="text" spellcheck="false" maxlength="49" autocomplete="off" autocapitalize="off" placeholder="公网 IPv6，可带方括号"></div>
+              </div>
+              <div id="peerEditStatus" class="peer-status" role="status" hidden></div>
+              <div class="peer-editor-actions">
+                <button id="peerSave" class="primary" type="submit">保存</button>
+                <button id="peerRestore" class="secondary peer-restore" type="button">恢复自动获取</button>
+                <button id="peerCancel" class="secondary" type="button">取消</button>
+              </div>
+              <div class="peer-clear-all">
+                <button id="peerClearAll" type="button" class="linkbtn">清除设置</button>
+                <div id="peerClearConfirm" class="peer-clear-confirm" role="group" aria-label="确认清除全部入站地址" hidden>
+                  <span>清除当前 Worker 的全部本地入站地址（含离线探针）？</span>
+                  <button id="peerConfirmClear" class="secondary" type="button">确认清除</button>
+                  <button id="peerAbortClear" class="secondary" type="button">保留</button>
+                </div>
+              </div>
+            </form>
+          </div>
+        </div>
         <form id="runForm"><div class="inputrow"><div id="targetbox" class="targetbox"><label class="sr" id="targetLabel" for="target">诊断目标</label><input id="target" type="text" spellcheck="false" maxlength="2048" autocomplete="off" autocapitalize="off" placeholder="例如：1.1.1.1"></div>
           <button id="run" type="submit" class="primary start" disabled><svg class="play" viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M4.2 2.8v10.4L13 8z"/></svg>开始诊断</button>
           <button id="stop" type="button" class="secondary" hidden>取消</button></div></form>
-        <div id="peerPanel" class="peer-panel" hidden>
-          <div class="peer-row">
-            <label for="peerNode">目标探针</label>
-            <select id="peerNode" disabled aria-describedby="peerHint"><option value="">手动输入目标</option></select>
-            <button id="peerLookup" type="button" class="secondary" disabled>刷新地址</button>
-            <button id="peerSwap" type="button" class="secondary" aria-label="互换源探针和目标探针" title="互换源探针和目标探针" disabled>互换</button>
-            <button id="peerSettings" type="button" class="secondary peer-settings" aria-controls="peerEditor" aria-expanded="false" disabled>入站地址</button>
-          </div>
-          <div id="peerStatus" class="peer-status" role="status" hidden></div>
-          <div id="peerAddresses" class="peer-addresses" role="group" aria-label="目标探针地址" hidden></div>
-          <p id="peerHint" class="peer-hint">选择另一在线探针，查询其地址并填入目标。仍需手动开始诊断。</p>
-          <form id="peerEditor" class="peer-editor" aria-labelledby="peerEditorTitle" hidden>
-            <div class="peer-editor-head"><div><h3 id="peerEditorTitle">自定义入站地址</h3><span id="peerEditorName" class="peer-editor-name"></span></div><span class="peer-local">本浏览器</span></div>
-            <p class="peer-hint">适合入站与出口 IP 不同的探针。至少填写一个公网 IP；留空的地址族不会从出口补齐。不同浏览器不共享设置。</p>
-            <div class="peer-editor-fields">
-              <div><label for="peerIn4">IPv4（可选）</label><input id="peerIn4" type="text" spellcheck="false" maxlength="45" autocomplete="off" autocapitalize="off" placeholder="公网 IPv4 地址"></div>
-              <div><label for="peerIn6">IPv6（可选）</label><input id="peerIn6" type="text" spellcheck="false" maxlength="45" autocomplete="off" autocapitalize="off" placeholder="公网 IPv6 地址"></div>
-            </div>
-            <div id="peerEditStatus" class="peer-status" role="status" hidden></div>
-            <div class="peer-editor-actions">
-              <button id="peerSave" class="primary" type="submit">保存</button>
-              <button id="peerRestore" class="secondary peer-restore" type="button">恢复自动</button>
-              <button id="peerCancel" class="secondary" type="button">取消</button>
-            </div>
-            <div class="peer-clear-all">
-              <button id="peerClearAll" type="button" class="linkbtn">清除此浏览器的全部入站地址</button>
-              <div id="peerClearConfirm" class="peer-clear-confirm" role="group" aria-label="确认清除全部入站地址" hidden>
-                <span>清除当前 Worker 的全部本地入站地址（含离线探针）？</span>
-                <button id="peerConfirmClear" class="secondary" type="button">确认清除</button>
-                <button id="peerAbortClear" class="secondary" type="button">保留</button>
-              </div>
-            </div>
-          </form>
-        </div>
         <div class="presets" id="presets"></div>
       </div>
     </section>
@@ -1767,7 +2133,7 @@ var renderPage = () => `<!doctype html>
   };
   let mode = 'ping', nodes = [], shortcuts = [], passcode = '', active = null, initialized = false, report = null, themeLocked = false;
   let session = null, expiryTimer = null, rememberMessage = '';
-  let protectedMode = false, peerJob = null, peerResult = null, peerApplied = null;
+  let protectedMode = false, peerJob = null, peerResult = null, peerApplied = null, peerModeArmed = false;
   const peerModes = new Set(['http','ping','trace','tcp']);
   // Browser-only preferences. This map never survives a lock screen in memory,
   // and its persistent entries are accessed only after protected bootstrap.
@@ -2081,7 +2447,11 @@ var renderPage = () => `<!doctype html>
     const allowed = protectedMode && peerModes.has(mode);
     const selected = $('peerNode').value, editing = !$('peerEditor').hidden, saving = peerJob?.kind === 'save';
     const ready = allowed && initialized && Boolean(selected);
+    if (selected) peerModeArmed = true;
     $('peerPanel').hidden = !allowed;
+    $('peerPick').hidden = !allowed || !peerModeArmed;
+    $('modeManual').setAttribute('aria-pressed', String(!peerModeArmed));
+    $('modePeer').setAttribute('aria-pressed', String(peerModeArmed));
     $('peerLookup').disabled = !ready || Boolean(peerJob) || editing;
     $('peerLookup').textContent = peerJob?.kind === 'lookup' ? '查询中…' : '刷新地址';
     $('peerSwap').disabled = $('peerLookup').disabled;
@@ -2104,6 +2474,20 @@ var renderPage = () => `<!doctype html>
     $('peerEditor').hidden = true; $('peerEditorName').textContent = ''; $('peerClearConfirm').hidden = true;
     $('peerIn4').value = ''; $('peerIn6').value = ''; editorStatus();
   }
+  function setPeerSource(source) {
+    const labels = {custom:'浏览器入站设置', override:'服务端 PEER_TARGETS', ip:'自动获取'};
+    const text = labels[source] || '';
+    $('peerSource').textContent = text;
+    $('peerSource').hidden = !text;
+  }
+  function normalizeInboundInput(value, family) {
+    let next = String(value || '').trim();
+    if (family === 'ipv6') {
+      const bracketed = /^\\[([0-9a-f:.]+)\\]$/i.exec(next);
+      if (bracketed) next = bracketed[1];
+    }
+    return next;
+  }
   function cancelPeerLookup() {
     if (!peerJob) return;
     const job = peerJob; peerJob = null; clearTimeout(job.timer); job.controller.abort();
@@ -2115,15 +2499,16 @@ var renderPage = () => `<!doctype html>
   }
   function resetPeer(keepSelection = false) {
     cancelPeerLookup(); closePeerEditor(); clearPeerApplied(); peerResult = null;
-    if (!keepSelection) $('peerNode').value = '';
+    if (!keepSelection) { $('peerNode').value = ''; peerModeArmed = false; }
     $('peerAddresses').replaceChildren(); $('peerAddresses').hidden = true;
+    setPeerSource('');
     $('peerHint').textContent = peerDefaultHint; peerStatus();
     refreshPeerControls();
   }
   function drawPeerNodes(keep = false) {
     const source = $('nodes').value, selected = keep ? $('peerNode').value : '';
     const choices = protectedMode ? nodes.filter(n => n.id !== source) : [];
-    $('peerNode').replaceChildren(new Option(choices.length ? '手动输入目标 / 选择探针' : '没有其他在线探针', ''),
+    $('peerNode').replaceChildren(new Option(choices.length ? '选择目标探针' : '没有其他在线探针', ''),
       ...choices.map(n => new Option(n.name + (inbound.has(n.id) ? ' · 自定义入站' : ''),n.id)));
     if (choices.some(n=>n.id===selected)) $('peerNode').value = selected;
     $('peerNode').disabled = !choices.length;
@@ -2173,7 +2558,7 @@ var renderPage = () => `<!doctype html>
       const out = {};
       for (const family of ['ipv4','ipv6']) {
         if (!Object.hasOwn(row,family)) continue;
-        const ip = displayedPeerAddress(row[family],family);
+        const ip = displayedPeerAddress(normalizeInboundInput(row[family], family), family);
         if (!ip) return null;
         out[family] = ip;
       }
@@ -2232,6 +2617,7 @@ var renderPage = () => `<!doctype html>
       button.addEventListener('click',() => setPeerFamily(family, $('target').value, true)); $('peerAddresses').append(button);
     }
     $('peerAddresses').hidden = false;
+    setPeerSource(data.source);
     $('peerHint').textContent = data.source === 'custom' ?
       '自定义入站 · ' + (volatileInbound.has($('peerNode').value) ? '仅当前页面有效。' : '仅此浏览器保存。') + '地址由你配置，未验证实际入站连通性。' :
       data.source === 'override' ? '管理员预设 · 端口连通性仍取决于目标服务与防火墙。' :
@@ -2270,8 +2656,16 @@ var renderPage = () => `<!doctype html>
       if (peerJob === job) { peerJob = null; refreshPeerControls(); }
     }
   }
+  $('modeManual').addEventListener('click',() => {
+    if (!protectedMode || !peerModes.has(mode)) return;
+    peerModeArmed = false; resetPeer();
+  });
+  $('modePeer').addEventListener('click',() => {
+    if (!protectedMode || !initialized || !peerModes.has(mode)) return;
+    peerModeArmed = true; refreshPeerControls(); $('peerNode').focus();
+  });
   $('peerNode').addEventListener('change',() => {
-    if (!$('peerNode').value) resetPeer(); else lookupPeer();
+    if (!$('peerNode').value) { peerModeArmed = true; resetPeer(true); } else lookupPeer();
   });
   $('peerLookup').addEventListener('click',() => { if (!peerJob) lookupPeer(); });
   $('peerSwap').addEventListener('click',() => {
@@ -2350,7 +2744,7 @@ var renderPage = () => `<!doctype html>
     e.preventDefault();
     const peer = editorPeer(); if (!peer || peerJob || $('peerEditor').hidden) return;
     const source = $('nodes').value, previous = $('target').value, preferred = peerApplied?.family || null;
-    const override = {}, ipv4 = $('peerIn4').value.trim(), ipv6 = $('peerIn6').value.trim();
+    const override = {}, ipv4 = normalizeInboundInput($('peerIn4').value, 'ipv4'), ipv6 = normalizeInboundInput($('peerIn6').value, 'ipv6');
     if (ipv4) override.ipv4 = ipv4; if (ipv6) override.ipv6 = ipv6;
     if (!ipv4 && !ipv6) { editorStatus('至少填写一个公网 IP；如需删除设置，请使用恢复自动。',true); return; }
     stopRun(); resetResults();
