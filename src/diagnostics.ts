@@ -2,7 +2,7 @@ import {NodeGet,NodeGetError} from './nodeget';
 import {Limits,SecurityError} from './security';
 import {normalizeHost,parseHostPort,parseHttpTarget,resolvePublic,isPublicIP,asDomain,RESOLVERS,TargetError} from './validators';
 import {parseCurl,summarizePing,parseNativePing,parseNativeTcp,parseDig,parseNativeDns,compareDns,parseNexttrace,parseMtr,parseTraceroute,asnBadge,normalizeAsn,type TraceHop,type DnsSource} from './parsers';
-export type Env = {NODEGET_TOKEN?:string;NODEGET_AGENT_UUIDS?:string;ONLINE_WINDOW_MS?:string;ACCESS_PASSCODE?:string;PUBLIC_ORIGIN?:string;DASHBOARD_ORIGIN?:string;QUICK_TARGETS?:string;CARRIER_TARGETS?:string;PUBLIC_TCP_PORTS?:string;ASN_ENRICHMENT?:string};
+export type Env = {NODEGET_TOKEN?:string;NODEGET_AGENT_UUIDS?:string;ONLINE_WINDOW_MS?:string;ACCESS_PASSCODE?:string;QUICK_TARGETS?:string;CARRIER_TARGETS?:string;PUBLIC_TCP_PORTS?:string;ASN_ENRICHMENT?:string};
 type Preset={label:string,target:string};
 const quick:Preset[]=[
   {label:'Cloudflare',target:'1.1.1.1'},{label:'OpenAI',target:'chatgpt.com'},{label:'Netflix',target:'www.netflix.com'},
@@ -29,7 +29,7 @@ export function publicError(e:unknown):{status:number,error:string}{
   if(e instanceof SecurityError||e instanceof TargetError)return {status:e.status,error:e.message};
   if(e instanceof NodeGetError){
     const map:Record<string,[number,string]>={
-      NATIVE_DISABLED:[403,'节点未允许此类原生诊断任务。'], PROBE_FAILED:[422,'目标未响应或拒绝连接。'], EXECUTE_DISABLED:[403,'Token 或节点未允许执行工具；请检查 execute 授权与 allow_execute。'],
+      NATIVE_DISABLED:[403,'节点未允许此类原生诊断任务。'], PROBE_FAILED:[422,'目标未响应或拒绝连接。'], EXECUTE_DISABLED:[403,'节点未允许执行工具；请检查 allow_task_type 或 allow_execute。'], EXECUTE_DENIED:[403,'Token 未授权创建 execute 任务。'], TOOL_DENIED:[403,'节点诊断工具权限不足。'], TOOL_TIMEOUT:[504,'节点诊断工具超时；没有重复下发。'],
       TOOL_MISSING:[422,'节点未安装所需工具。'], CONFIG:[503,'Worker 配置不完整，请检查 Token 及环境变量。'], TARGET_DENIED:[403,'节点或目标未获允许。'], TOOL_UNAVAILABLE:[422,'节点未安装所需工具，或此工具无法启动。'], TOOL_FAILED:[422,'诊断工具未正常完成。'],
       TIMEOUT:[504,'等待节点返回结果超时；没有重复下发。'], NODE_OFFLINE:[409,'节点不在线或没有订阅任务。'],
       QUEUE_FULL:[429,'节点队列已满，请稍后再试。'],RPC_DENIED:[503,'NodeGet 拒绝此操作，请管理员检查 Token 的权限。'],
@@ -109,7 +109,7 @@ export async function diagnose(raw:unknown,env:Env,client:Port,limits:Limits,loo
     const release=limits.acquire();
     try{taskRate.charge('shared');}catch{release();throw new SecurityError(429,'探针任务达到全局每分钟配额，请稍后再试。');}
     try{const v=await client.runTask(node,task,Math.min(ms,remain));release();return v;}
-    catch(e){if(hasCode(e,'PROBE_FAILED','NATIVE_DISABLED','EXECUTE_DISABLED','TOOL_UNAVAILABLE','TOOL_MISSING','TOOL_FAILED','DATA_TRUNCATED','NODE_OFFLINE','QUEUE_FULL','TASK_FAILED'))release();throw e;}
+    catch(e){if(hasCode(e,'PROBE_FAILED','NATIVE_DISABLED','EXECUTE_DISABLED','EXECUTE_DENIED','TOOL_DENIED','TOOL_TIMEOUT','TOOL_UNAVAILABLE','TOOL_MISSING','TOOL_FAILED','DATA_TRUNCATED','NODE_OFFLINE','QUEUE_FULL','TASK_FAILED'))release();throw e;}
   }
   const tool=async(cmd:'nexttrace'|'traceroute'|'mtr'|'dig'|'curl',args:string[],ms=20_000):Promise<string>=>{
     const v=await send({execute:{cmd,args}},ms);if(typeof v!=='string')throw new Error('Unexpected execute result');return v;
@@ -122,13 +122,29 @@ export async function diagnose(raw:unknown,env:Env,client:Port,limits:Limits,loo
   }
   async function trace(ip:string,brief=false){
     const max=brief?'18':'30', choices=[
-      ['nexttrace',['--traceroute','--json','-M','--no-rdns','--language','cn','--queries','1','--max-hops',max,'--timeout','1000',ip],parseNexttrace],
+      ['nexttrace',['--json','-M','--no-rdns','--language','cn','--queries','1','--max-hops',max,'--timeout','1000',ip],parseNexttrace],
       ['mtr',['-n','-r','-w','-z','-c',brief?'2':'5','--max-ttl',max,'--json',ip],parseMtr],
       ['traceroute',['-n','-m',max,'-q','1','-w','1',ip],parseTraceroute]] as const;
     for(const [which,argv,parse] of choices){
-      try{const hops=parse(await tool(which,[...argv],35_000));await enrich(hops,env.ASN_ENRICHMENT==='ripe');
-        return {source:which,hops,notice:which==='nexttrace'?'':('已回退至 '+which+'；上游未返回的 ASN 和地理位置保留为空。')};
-      }catch(e){if(!hasCode(e,'TOOL_UNAVAILABLE','TOOL_MISSING','TOOL_FAILED')||which==='traceroute')throw e;}
+      let output:string;
+      try{output=await tool(which,[...argv],35_000);}
+      catch(e){
+        // Only a known terminal tool failure allows another probe; a failed/uncertain
+        // RPC, timeout or denied permission must not trigger more work.
+        if(which==='traceroute'||!hasCode(e,'TOOL_UNAVAILABLE','TOOL_MISSING','TOOL_FAILED'))throw e;
+        continue;
+      }
+      let hops:TraceHop[];
+      try{hops=parse(output);}
+      catch(e){
+        if(/permission denied|operation not permitted|insufficient permissions/i.test(output))throw new NodeGetError('TOOL_DENIED');
+        if(/\btimed out\b|\bdeadline exceeded\b|\boperation timeout\b/i.test(output))throw new NodeGetError('TOOL_TIMEOUT');
+        if(which==='traceroute')throw e;
+        // A terminal success can still contain CLI usage or a different JSON schema.
+        continue;
+      }
+      await enrich(hops,env.ASN_ENRICHMENT==='ripe');
+      return {source:which,hops,notice:which==='nexttrace'?'':('已回退至 '+which+'；上游未返回的 ASN 和地理位置保留为空。')};
     }
     throw new Error('trace');
   }
@@ -149,7 +165,7 @@ export async function diagnose(raw:unknown,env:Env,client:Port,limits:Limits,loo
     const dig=async(ip:string)=>parseDig(await tool('dig',['-r','+tries=1','+time=2','+noall','+comments','+answer','@'+ip,host+'.','A',host+'.','AAAA']),ip);
     const attempt=async(ip:string):Promise<DnsSource>=>{
       try{return native?await nativeDns(ip):await dig(ip);}catch(e){
-        if(!native&&hasCode(e,'EXECUTE_DISABLED','TOOL_UNAVAILABLE','TOOL_MISSING')){native=true;try{return await nativeDns(ip);}catch(ex){e=ex;}}
+        if(!native&&hasCode(e,'EXECUTE_DISABLED','EXECUTE_DENIED','TOOL_UNAVAILABLE','TOOL_MISSING')){native=true;try{return await nativeDns(ip);}catch(ex){e=ex;}}
         if(e instanceof SecurityError||hasCode(e,'NATIVE_DISABLED','RPC_DENIED','NODE_OFFLINE','QUEUE_FULL'))throw e;
         return {resolver:ip,status:'ERROR',answers:[]};
       }
@@ -175,7 +191,7 @@ export async function diagnose(raw:unknown,env:Env,client:Port,limits:Limits,loo
     try{const r=parseCurl(await tool('curl',args));if(!r.ip||normalizeHost(r.ip)!==ip)throw new Error('unexpected peer');
       return {mode,node,target:http.url,source:'curl',...r,dnsMs:agentDns,notice:agentDns===null?(isPublicIP(host)?'IP 直连，无 DNS 阶段。':'探针未提供 DNS 耗时，已固定 Worker 校验过的公网地址。'):'DNS 为探针独立查询耗时；其余阶段为固定解析 IP 后的 HEAD 请求。TTFB 和总耗时从 curl 启动计，不含前置 DNS。'};
     }catch(e){
-      if(!hasCode(e,'EXECUTE_DISABLED','TOOL_UNAVAILABLE','TOOL_MISSING'))throw e;
+      if(!hasCode(e,'EXECUTE_DISABLED','EXECUTE_DENIED','TOOL_UNAVAILABLE','TOOL_MISSING'))throw e;
       const value=parseNativeTcp({tcp_ping:await send({tcp_ping:formatIP(ip)+':'+http.port})});
       return {mode,node,target:http.url,source:'tcp_ping',status:null,version:null,ip,dnsMs:agentDns,tcpMs:value.latencyMs,tlsMs:null,ttfbMs:null,totalMs:null,waitMs:null,transferMs:null,notice:'此节点无法执行 curl。原生 http_ping 不能固定域名或禁止重定向；仅验证 TCP 握手，不代表 HTTP/TLS 成功。'};
     }

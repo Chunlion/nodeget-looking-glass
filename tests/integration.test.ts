@@ -9,6 +9,9 @@ const worker = (await import(artifact.href)).default as {
   onCall(params: Record<string, unknown>, env: Record<string, string>, ctx: object): Promise<unknown>;
 };
 const base = 'https://lg.example/nodeget/worker-route/lg';
+// Mirrors e6df6bd server/src/subcommands/serve.rs ALLOWED_RESPONSE_HEADERS.
+const allowedHeaders = new Set(['content-type','content-length','cache-control','last-modified','etag','access-control-allow-origin','access-control-allow-methods','access-control-allow-headers']);
+const forwarded = (r:Response) => new Headers([...r.headers].filter(([name])=>allowedHeaders.has(name.toLowerCase())));
 const ctx = { workerName: 'lg', runType: 'onRoute', inlineCaller: null };
 const env = { NODEGET_TOKEN: 'unit-test-key:unit-test-only-6c8', ACCESS_PASSCODE: 'fixture-only-4ke' };
 const secretFree = (text: string) => {
@@ -17,19 +20,24 @@ const secretFree = (text: string) => {
 const hash = (s: string) => "'sha256-" + createHash('sha256').update(s).digest('base64') + "'";
 test('direct URL and iframe entry deliver the same standalone page with a hash-only CSP', async () => {
   const direct = await worker.onRoute(new Request(base + '/'), env, ctx);
-  const embedded = await worker.onRoute(new Request(base + '/#?node=fixture&theme=light'), env, ctx);
+  const embedded = await worker.onRoute(new Request(base.replace('/nodeget/','/') + '/index.html#?node=fixture&theme=light'), env, ctx);
   assert.equal(direct.status, 200);
   assert.match(direct.headers.get('Content-Type') || '', /text\/html/i);
   const html = await direct.text();
   assert.equal(html, await embedded.text());
-  const csp = direct.headers.get('Content-Security-Policy') || '';
+  assert.equal(forwarded(direct).get('content-security-policy'),null);
+  assert.equal(forwarded(direct).get('cache-control'),'no-store');
+  const match=/<meta http-equiv="Content-Security-Policy" content="([^"]*)">/i.exec(html);
+  assert.ok(match);const csp=match[1];
+  assert.ok(html.indexOf(match[0])<html.indexOf('<style>'));
+  assert.ok(html.indexOf(match[0])<html.indexOf('<script>'));
   secretFree(html + csp);
   const script = /<script>([\s\S]*?)<\/script>/i.exec(html);
   const style = /<style>([\s\S]*?)<\/style>/i.exec(html);
   assert.ok(script && style, 'script and CSS must be inlined in the HTML');
   assert.match(html, /开始诊断/);
   assert(csp.includes('script-src ' + hash(script[1])) && csp.includes('style-src ' + hash(style[1])));
-  assert(csp.includes("frame-ancestors 'self'") && csp.includes("connect-src 'self'"));
+  assert(!csp.includes('frame-ancestors') && csp.includes("connect-src 'self'"));
   assert(!csp.includes("'unsafe-inline'") && !csp.includes("'unsafe-eval'"));
   assert(!/<script\s+src\b|<link\s+[^>]*rel=["']stylesheet/i.test(html));
 });
@@ -39,7 +47,7 @@ test('missing or wrong access passcode fails before any NodeGet RPC', async () =
   let calls = 0;
   Object.defineProperty(globalThis, 'nodeget', { configurable: true, value: () => { calls++; throw Error(marker); } });
   try {
-    for (const headers of [{}, { 'X-LG-Passcode': 'incorrect' }] as HeadersInit[]) {
+    for (const headers of [{}, { 'X-LG-Passcode': 'incorrect' }, {cookie:'lg_session='+env.ACCESS_PASSCODE}] as HeadersInit[]) {
       const r = await worker.onRoute(new Request(base + '/?api=bootstrap', { headers }), env, ctx);
       assert.equal(r.status, 401);
       const text = await r.text();
@@ -119,15 +127,48 @@ test('RPC refuses passcode-protected work and never exposes a generic command di
   secretFree(JSON.stringify([noPass,unknown]));
 });
 
-test('quick Extension index route permits exactly the configured HTTPS Dashboard frame origin', async () => {
-  const page = new Request(base + '/index.html');
-  const r = await worker.onRoute(page, {...env, DASHBOARD_ORIGIN:'https://dashboard.example:8443'}, ctx);
-  assert.equal(r.status, 200);
-  const csp = r.headers.get('content-security-policy') || '';
-  const ancestor = csp.split(';').map(d=>d.trim()).find(d=>d.startsWith('frame-ancestors'));
-  assert.equal(ancestor, "frame-ancestors 'self' https://dashboard.example:8443");
-  assert.doesNotMatch(csp, /connect-src[^;]*dashboard\.example/);
-  const denied = await worker.onRoute(page, {...env,DASHBOARD_ORIGIN:'https://bad.example; script-src *'}, ctx);
-  assert.equal(denied.status, 503);
-  assert(!denied.headers.get('content-security-policy')?.includes('script-src *'));
+test('legacy iframe routes keep auth after header filtering; no obsolete login endpoint or Set-Cookie',async()=>{
+  const legacy=base.replace('/nodeget/','/')+'/index.html';
+  let calls=0;
+  Object.defineProperty(globalThis,'nodeget',{ configurable:true,value:()=>{calls++;return {result:[]};} });
+  try{
+    const without=await worker.onRoute(new Request(legacy+'?api=bootstrap',{headers:{cookie:'lg_session='+env.ACCESS_PASSCODE}}),env,ctx);
+    assert.equal(without.status,401);assert.equal(calls,0);
+    const login=await worker.onRoute(new Request(legacy+'?api=login',{method:'POST',headers:{'X-LG-Passcode':env.ACCESS_PASSCODE}}),env,ctx);
+    assert.equal(login.status,404);assert.equal(login.headers.get('set-cookie'),null);assert.equal(calls,0);
+    const protectedResponse=await worker.onRoute(new Request(legacy+'?api=bootstrap',{headers:{'X-LG-Passcode':env.ACCESS_PASSCODE}}),env,ctx);
+    assert.equal(protectedResponse.status,200);assert.equal(calls,1);
+    assert.equal(forwarded(protectedResponse).get('cache-control'),'no-store');
+    assert.equal(forwarded(protectedResponse).get('set-cookie'),null);
+    secretFree(await protectedResponse.text());
+  }finally{Reflect.deleteProperty(globalThis,'nodeget');}
+});
+
+test('built legacy trace: completed usage JSON failure falls back; denied or timed-out tool never does',async()=>{
+  const agent='c60f7a16-7b6c-4aae-9195-1bbef161da24';
+  const scope={...env,NODEGET_AGENT_UUIDS:agent};
+  let nextMode='usage',cmd='',id=0;const created:string[]=[];
+  Object.defineProperty(globalThis,'nodeget',{configurable:true,value:(method:string,p:Record<string,unknown>)=>{
+    if(method==='agent_dynamic_data_multi_last_query')return {result:[{uuid:agent,timestamp:Date.now()}]};
+    if(method==='kv_get_multi_value')return {result:[{namespace:agent,key:'metadata_name',value:'fixture-node'},{namespace:agent,key:'metadata_hidden',value:false}]};
+    if(method==='task_create_task'){
+      const task=p.task_type as {execute:{cmd:string;args:string[]}};
+      cmd=task.execute.cmd;created.push(cmd);
+      if(nextMode==='permission')return {error:{code:102,message:'Permission Denied: Missing Task Create (execute) permission for this Agent'}};
+      return {result:{id:++id}};
+    }
+    assert.equal(method,'task_query');
+    const output=cmd==='nexttrace'?(nextMode==='timeout'?'operation timed out\n\n[Process exited with code 1]':'Usage: nexttrace unknown option'):JSON.stringify({report:{hubs:[{count:1,host:'1.1.1.1',Avg:7,'Loss%':0}]}});
+    return {result:[{uuid:agent,task_id:id,task_event_type:{execute:{}},success:true,task_event_result:{execute:output}}]};
+  }});
+  try{
+    async function run(){return worker.onRoute(new Request(base.replace('/nodeget/','/')+'/index.html?api=run',{
+      method:'POST',headers:{'X-LG-Passcode':env.ACCESS_PASSCODE,'content-type':'application/json','NG-Connecting-IP':'192.0.2.34'},
+      body:JSON.stringify({node:agent,mode:'trace',target:'1.1.1.1'})
+    }),scope,ctx);}
+    const ok=await run();assert.equal(ok.status,200);assert.equal((await ok.json()).result.source,'mtr');
+    assert.deepEqual(created,['nexttrace','mtr']);
+    created.length=0;nextMode='permission';const denied=await run();assert.equal(denied.status,403);assert.deepEqual(created,['nexttrace']);secretFree(await denied.text());
+    created.length=0;nextMode='timeout';const timeout=await run();assert.equal(timeout.status,504);assert.deepEqual(created,['nexttrace']);secretFree(await timeout.text());
+  }finally{Reflect.deleteProperty(globalThis,'nodeget');}
 });

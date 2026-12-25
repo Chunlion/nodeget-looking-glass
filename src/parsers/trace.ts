@@ -29,22 +29,25 @@ export function parseNexttrace(raw:string): TraceHop[] {
     if (!hops.has(key)) hops.set(key,make(ttl,ip));
     return hops.get(key)!;
   }
+  let count=0;
   for(let n=0;n<groups.length;n++){
     const attempts:unknown=groups[n];
     if (attempts===null || Array.isArray(attempts) && !attempts.length) { get(n+1,null); continue; }
     if (!Array.isArray(attempts) || attempts.length>128) invalid('NextTrace Hop');
     for (const attempt of attempts){
-      const o=record(attempt);
+      const o=record(attempt);count++;
       if (typeof o.Success!=='boolean') invalid('NextTrace Success');
       const ttl=ttlOf(o.TTL) ?? n+1;
       const ip=o.Success ? ipOf(record(o.Address).IP) ?? ipOf(o.Address) : null;
+      const ns=ms(o.RTT);
+      if(o.Success&&(!ip||ns===null))invalid('NextTrace address/RTT');
       const h=get(ttl,ip);
       if (!ip) continue;
-      const ns=ms(o.RTT);
-      if (ns!==null) h.rtts.push(round(ns/1e6));
+      h.rtts.push(round(ns!/1e6));
       geo(h,o.Geo);
     }
   }
+  if(!count)invalid('NextTrace attempts');
   const result=[...hops.values()];
   for (const h of result) h.avgMs=average(h.rtts);
   return result;

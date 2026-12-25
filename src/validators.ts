@@ -112,11 +112,6 @@ export function parseHttpTarget(raw:string): HttpTarget {
   return {url,host,port,scheme};
 }
 
-/** One bounded word inside a fixed POSIX command; flags, program selection and punctuation are static. */
-export function shellArg(value:string): string {
-  if(typeof value!=='string'||value.length>2400||!/^[A-Za-z0-9._~%:/?=+,@\[\]-]+$/.test(value)||value.startsWith('-'))invalid();
-  return "'"+value+"'";
-}
 type Lookup = (host:string)=>Promise<string[]>;
 type DnsJson = {Status?:number,TC?:boolean,Answer?:{type?:number,data?:string}[]};
 async function fixedLookup(host:string,signal?:AbortSignal):Promise<string[]> {

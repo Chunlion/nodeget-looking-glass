@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { asDomain, canonicalPeer, isPublicIP, normalizeHost, parseHostPort, parseHttpTarget, resolvePublic, shellArg, TargetError } from '../src/validators.ts';
-import { assertAccess, clientKey, issueAccessCookie, Limits } from '../src/security.ts';
+import { asDomain, canonicalPeer, isPublicIP, normalizeHost, parseHostPort, parseHttpTarget, resolvePublic, TargetError } from '../src/validators.ts';
+import { assertAccess, clientKey, Limits } from '../src/security.ts';
 
 test('strict destination parsing denies private, special-purpose, metadata and transition addresses',()=>{
   const denied=['0.4.3.2','10.1.2.3','100.64.0.0','100.127.255.255','127.1.2.3','169.254.169.254','172.31.255.255','192.0.0.9','192.0.2.1','192.168.1.1','192.31.196.1','192.52.193.9','192.88.99.1','192.175.48.1','198.18.2.3','198.51.100.1','203.0.113.1','224.0.0.1','255.255.255.255','168.63.129.16','::','::1','::ffff:127.0.0.1','::ffff:7f00:1','::ffff:808:808','::ffff:8.8.8.8','64:ff9b::a00:1','fd7a:115c:a1e0::1','fe80::1%25eth0','fec0::1','ff02::1','2001::1','2001:2::1','2001:db8::1','2002:a00:1::1','3fff:123::1','3ffe::1','5f00::1','2620:4f:8000::1','2600::5efe:7f00:1','192.168.001.001','127.1','2130706433','017700000001','0x7f.0x0.0x0.0x1','1.2.3.0x1','1:2:3:4:5:6:7:8:9','2606:::1'];
@@ -19,11 +19,9 @@ test('domain and authorities do not reinterpret unsafe input via URL normalizati
   assert.equal(parseHttpTarget('https://example.com?a=yes').url,'https://example.com/?a=yes');
   assert.equal(asDomain('XN--BCHER-KVA.de'),'xn--bcher-kva.de');
 });
-test('one target, one port; fixed data words cannot inject shell syntax or options',()=>{
+test('one validated target and port',()=>{
   for(const s of ['1.1.1.1:0','1.1.1.1:22-25','example.com:00080','example.com:22;ls','example.com:65536','2606:4700::1111:80','[1.1.1.1]:443','[::1]:443'])assert.throws(()=>parseHostPort(s),TargetError,s);
   assert.deepEqual(parseHostPort('[2606:4700::1111]:65535'),{host:'2606:4700::1111',port:65535});
-  for(const s of ["x'y",'x"y','x;$','a\nb','-o','a|b','a\\b','a&b','\u0060whoami\u0060','x>y'])assert.throws(()=>shellArg(s),TargetError,s);
-  assert.equal(shellArg('example.com:443:[2606:4700::1111]'),"'example.com:443:[2606:4700::1111]'");
 });
 test('pins a complete public resolution once; rejects mixed, empty or failed lookups, literals skip DNS',async()=>{
   let n=0;
@@ -50,20 +48,15 @@ test('fixed DNS ingress checks both families even when A succeeds',async()=>{
 const base='https://lg.example.com/nodeget/worker-route/lg/api/start';
 const req=(headers:Record<string,string>={})=>new Request(base,{headers});
 const env={ACCESS_PASSCODE:'correct-horse-fixture'};
-test('passcode or short-lived opaque, scoped HttpOnly cookie; no query-string auth',()=>{
+test('header-only access; Cookie and query tokens never authenticate',()=>{
   assert.doesNotThrow(()=>assertAccess(req(),{})); assert.throws(()=>assertAccess(req(),env),{status:401});
   assert.throws(()=>assertAccess(new Request(base+'?passcode='+env.ACCESS_PASSCODE),env),{status:401});
-  assert.throws(()=>issueAccessCookie(req({'x-lg-passcode':'wrong'}),env),{status:401});
-  const header={'x-lg-passcode':env.ACCESS_PASSCODE};
-  assert.doesNotThrow(()=>assertAccess(req(header),env));
-  const set=issueAccessCookie(req(header),env);
-  assert.equal(set.includes(env.ACCESS_PASSCODE),false);assert.match(set,/Path=\/nodeget\/worker-route\/lg\/;/);assert.match(set,/Secure; HttpOnly; SameSite=Strict/);
-  const cookie=set.split(';')[0];
-  assert.doesNotThrow(()=>assertAccess(req({cookie}),env));
-  assert.throws(()=>assertAccess(req({cookie,origin:'https://other.example.com'}),env),{status:403});
-  assert.throws(()=>assertAccess(req({cookie,cookie2:'', 'sec-fetch-site':'cross-site'}),env),{status:403});
-  assert.throws(()=>assertAccess(req({cookie:cookie+'; '+cookie}),env),{status:401});
-  assert.throws(()=>assertAccess(req({cookie}),{ACCESS_PASSCODE:'rotated-passcode'}),{status:401});
+  const rejected:Record<string,string>[]=[{cookie:'lg_session='+env.ACCESS_PASSCODE},{'x-lg-passcode':'wrong'}, {'authorization':'Bearer '+env.ACCESS_PASSCODE}];
+  for(const headers of rejected) {
+    assert.throws(()=>assertAccess(req(headers),env),{status:401});
+  }
+  assert.doesNotThrow(()=>assertAccess(req({'x-lg-passcode':env.ACCESS_PASSCODE}),env));
+  assert.throws(()=>assertAccess(req({'x-lg-passcode':env.ACCESS_PASSCODE}),{ACCESS_PASSCODE:'rotated-passcode'}),{status:401});
 });
 test('only actual NodeGet TCP peer sets bucket; mapped IPv4 shares canonical key',()=>{
   assert.equal(clientKey(req({'x-forwarded-for':'1.1.1.1'})),'shared');

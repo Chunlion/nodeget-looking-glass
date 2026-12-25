@@ -15,18 +15,22 @@ ROOT = Path(__file__).resolve().parents[1]
 load = """
 import worker from './dist/worker.js';
 const responses = [];
-for (const env of [{}, {DASHBOARD_ORIGIN:'https://board.test'}]) {
-  const r = await worker.onRoute(new Request('https://panel.test/nodeget/worker-route/looking-glass/index.html'), env, {});
-  if (r.status !== 200 || !r.headers.get('content-security-policy')) throw Error('missing Worker entry');
-  responses.push([await r.text(), r.headers.get('content-security-policy')]);
+const allowed = new Set(['content-type','content-length','cache-control','last-modified','etag','access-control-allow-origin','access-control-allow-methods','access-control-allow-headers']);
+for (const path of ['/nodeget/worker-route/looking-glass/', '/worker-route/looking-glass/index.html']) {
+  const r = await worker.onRoute(new Request('https://panel.test'+path), {}, {});
+  if (r.status !== 200) throw Error('missing Worker entry');
+  const headers = Object.fromEntries([...r.headers].filter(([name])=>allowed.has(name.toLowerCase())));
+  if (headers['content-security-policy'] || headers['set-cookie']) throw Error('0.6.0 would strip these headers');
+  responses.push([await r.text(), headers]);
 }
 console.log(JSON.stringify(responses));
 """
-(DEFAULT_HTML, DEFAULT_CSP), (BOARD_HTML, BOARD_CSP) = json.loads(subprocess.check_output(
+(DEFAULT_HTML, DEFAULT_HEADERS), (BOARD_HTML, BOARD_HEADERS) = json.loads(subprocess.check_output(
     ["node", "--input-type=module", "-e", load], cwd=ROOT, text=True))
 ORG = "https://panel.test"
 BOARD = "https://board.test"
 PATH = "/nodeget/worker-route/looking-glass/"
+LEGACY = "/worker-route/looking-glass/index.html"
 FRAGMENT = "#?token=nothing&theme=light&node=two"
 TRICK = "<img src=x onerror=alert(1)>"
 SAMPLES = {
@@ -59,11 +63,11 @@ def test(page, iframe=False):
         assert uri.hostname in ("panel.test", "board.test"), req.url
         assert "token=nothing" not in repr([req.url, req.headers, req.post_data])
         if uri.path == "/dashboard":
-            return route.fulfill(content_type="text/html", body='<meta name="viewport" content="width=device-width,initial-scale=1"><style>body{margin:0}iframe{display:block;width:100%;height:100vh;border:0}</style><iframe src="' + ORG + PATH + 'index.html' + FRAGMENT + '"></iframe>')
-        assert uri.hostname == "panel.test" and uri.path == (PATH+"index.html" if iframe else PATH), req.url
+            return route.fulfill(content_type="text/html", body='<meta name="viewport" content="width=device-width,initial-scale=1"><style>body{margin:0}iframe{display:block;width:100%;height:100vh;border:0}</style><iframe sandbox="allow-scripts allow-same-origin allow-forms allow-popups" src="' + ORG + LEGACY + FRAGMENT + '"></iframe>')
+        assert uri.hostname == "panel.test" and uri.path == (LEGACY if iframe else PATH), req.url
         api = parse_qs(uri.query).get("api", [""])[0]
         if not api:
-            return route.fulfill(content_type="text/html;charset=utf-8", headers={"Content-Security-Policy": BOARD_CSP if iframe else DEFAULT_CSP}, body=BOARD_HTML if iframe else DEFAULT_HTML)
+            return route.fulfill(content_type="text/html;charset=utf-8", headers=BOARD_HEADERS if iframe else DEFAULT_HEADERS, body=BOARD_HTML if iframe else DEFAULT_HTML)
         if iframe:
             assert "cookie" not in req.all_headers(), "No iframe API request may depend on cookies"
         if flags["locked"] and req.headers.get("x-lg-passcode") != "fixture-only":
@@ -172,13 +176,30 @@ if __name__ == "__main__":
         def deny_fixture(route):
             uri = urlsplit(route.request.url)
             if uri.netloc == 'board.test' and uri.path == '/dashboard':
-                return route.fulfill(content_type='text/html', body='<iframe src="'+ORG+PATH+'index.html'+FRAGMENT+'"></iframe>')
+                return route.fulfill(content_type='text/html', body='<iframe sandbox="allow-scripts allow-same-origin allow-forms allow-popups" src="'+ORG+LEGACY+FRAGMENT+'"></iframe>')
             assert uri.netloc == 'panel.test' and uri.path.endswith('/index.html') and not uri.query
-            return route.fulfill(content_type='text/html', headers={'Content-Security-Policy':DEFAULT_CSP}, body=DEFAULT_HTML)
+            return route.fulfill(content_type='text/html', headers={**DEFAULT_HEADERS, 'Content-Security-Policy':"frame-ancestors 'self'"}, body=DEFAULT_HTML)
         page.route("**/*",deny_fixture)
         page.goto(BOARD+'/dashboard',wait_until='load')
         assert page.frame_locator('iframe').locator('#heading').count() == 0
-        assert BOARD not in DEFAULT_CSP and BOARD in BOARD_CSP
-        print("PASS: cross-origin shortcut rejected without DASHBOARD_ORIGIN")
+        print("PASS: cross-origin shortcut rejected by simulated Caddy frame-ancestors")
+        page.close()
+        # Actual Chromium proof even with NodeGet's CSP header stripped: the
+        # hash-authorized app runs, an injected unapproved script does not.
+        page = browser.new_page()
+        def verify_meta(route):
+            uri=urlsplit(route.request.url)
+            assert uri.netloc == 'panel.test' and uri.path == PATH
+            if uri.query:
+                assert parse_qs(uri.query).get("api") == ["bootstrap"]
+                return route.fulfill(json=BOOT)
+            html=DEFAULT_HTML.replace("</head>", "<script>window.__lgUntrustedScript = 1;</script></head>")
+            return route.fulfill(content_type="text/html",headers=DEFAULT_HEADERS,body=html)
+        page.route("**/*",verify_meta)
+        page.goto(ORG+PATH)
+        page.locator("#run").wait_for(state="visible")
+        page.wait_for_function("document.querySelector('#run').disabled === false")
+        assert page.evaluate("window.__lgUntrustedScript === undefined")
+        print("PASS: actual meta CSP blocks unapproved inline script without CSP response header")
         page.close()
         browser.close()

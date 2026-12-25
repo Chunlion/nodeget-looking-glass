@@ -36,13 +36,17 @@ for (const [slot, [tag, source]] of Object.entries(slots)) {
 }
 const digest = (s) => "'sha256-" + createHash('sha256').update(s).digest('base64') + "'";
 const csp = ["default-src 'none'", 'script-src ' + digest(browserScript), 'style-src ' + digest(style),
-  "connect-src 'self'", "base-uri 'none'", "form-action 'none'", "frame-ancestors 'self'"].join('; ');
+  "connect-src 'self'", "base-uri 'none'", "form-action 'none'"].join('; ');
+// NodeGet 0.6.0 strips a header CSP. Enforce these directives in the document
+// before loading either inline asset. frame-ancestors must be set by the proxy.
+assert.equal(html.split('<!--LG_CSP-->').length, 2);
+html = html.replace('<!--LG_CSP-->', '<meta http-equiv="Content-Security-Policy" content="' + csp + '">');
 
 const bundled = await build({
   absWorkingDir: fileURLToPath(root), entryPoints: ['src/worker.ts'], outfile: 'dist/worker.js',
   bundle: true, minify: false, format: 'esm', platform: 'browser', target: 'es2022',
   charset: 'utf8', sourcemap: false, splitting: false, write: false, metafile: true, logLevel: 'silent',
-  define: { __LG_HTML__: JSON.stringify(html), __LG_CSP__: JSON.stringify(csp) }
+  define: { __LG_HTML__: JSON.stringify(html) }
 });
 assert.equal(bundled.warnings.length, 0, JSON.stringify(bundled.warnings));
 assert.equal(bundled.outputFiles.length, 1, 'Expected one JS file');

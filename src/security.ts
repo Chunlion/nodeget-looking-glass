@@ -4,9 +4,7 @@ export class SecurityError extends Error {
   readonly status:number;
   constructor(status:number,message:string) { super(message); this.status=status; }
 }
-type AccessEnv = { ACCESS_PASSCODE?:string; PUBLIC_ORIGIN?:string };
-const COOKIE='lg_session';
-const sessions=new Map<string,{secret:string;expires:number}>();
+type AccessEnv = { ACCESS_PASSCODE?:string };
 function passcode(env:AccessEnv):string|undefined {
   const x = env.ACCESS_PASSCODE;
   if(x===undefined||x==='')return undefined;
@@ -20,21 +18,6 @@ function equalCode(a:string,b:string):boolean {
   return diff===0;
 }
 const deny=()=>new SecurityError(401,'请先输入访问口令。');
-function cookieScope(request:Request):string {
-  const pathname=new URL(request.url).pathname;
-  const found=/^(\/(?:nodeget\/)?worker-route\/[A-Za-z0-9._-]+)(?:\/|$)/.exec(pathname);
-  if(!found)throw new SecurityError(403,'无法确定此 Worker 的 Cookie 路径。');
-  return found[1]+'/';
-}
-function sameOrigin(request:Request,env:AccessEnv):boolean {
-  const origin=request.headers.get('origin');
-  if(request.headers.get('sec-fetch-site')==='cross-site')return false;
-  if(!origin)return true;
-  try {
-    const expected=env.PUBLIC_ORIGIN?new URL(env.PUBLIC_ORIGIN).origin:new URL(request.url).origin;
-    return expected===origin;
-  } catch{return false;}
-}
 /** The socket peer is injected by NodeGet. X-Forwarded-For, X-Real-IP etc. never define quota keys. */
 export function clientKey(request:Request):string {
   return canonicalPeer(request.headers.get('NG-Connecting-IP')??'')??'shared';
@@ -43,33 +26,7 @@ export function assertAccess(request:Request,env:AccessEnv):void {
   const secret=passcode(env);
   if(!secret)return;
   const header=request.headers.get('x-lg-passcode');
-  if(header!==null){
-    if(!equalCode(header,secret))throw deny();
-    return;
-  }
-  if(!sameOrigin(request,env))throw new SecurityError(403,'拒绝跨站 Cookie 请求。');
-  const all=request.headers.get('cookie')||'';
-  if(all.length>4096)throw deny();
-  const values=all.split(';').map(s=>s.trim()).filter(s=>s.startsWith(COOKIE+'='));
-  if(values.length!==1)throw deny();
-  const sid=values[0].slice(COOKIE.length+1), session=sessions.get(sid);
-  if(!session||session.expires<=Date.now()||!equalCode(session.secret,secret)){sessions.delete(sid);throw deny();}
-}
-/** Header login -> short-lived opaque bearer. The shared passcode is never written into Cookie. */
-export function issueAccessCookie(request:Request,env:AccessEnv):string {
-  const secret=passcode(env);
-  if(!secret||!equalCode(request.headers.get('x-lg-passcode')||'',secret))throw deny();
-  if(!sameOrigin(request,env))throw new SecurityError(403,'拒绝跨站登录。');
-  const path=cookieScope(request), now=Date.now();
-  for(const [id,s] of sessions)if(s.expires<=now||s.secret!==secret)sessions.delete(id);
-  if(sessions.size>=256)throw new SecurityError(429,'登录会话已满，请稍后再试。');
-  // NodeGet injects randomUUID, not Node's crypto import; Web Crypto is useful in tests.
-  const globals=globalThis as typeof globalThis & { randomUUID?:()=>string };
-  const id=typeof globals.randomUUID==='function'?globals.randomUUID():globals.crypto?.randomUUID?.();
-  if(typeof id!=='string'||!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(id))
-    throw new SecurityError(503,'无法签发会话；请使用访问口令请求头。');
-  sessions.set(id,{secret,expires:now+1_800_000});
-  return COOKIE+'='+id+'; Path='+path+'; Max-Age=1800; Secure; HttpOnly; SameSite=Strict';
+  if(header===null||!equalCode(header,secret))throw deny();
 }
 
 type LimitOptions={perMinute?:number;maxConcurrent?:number;leaseMs?:number;maxPeers?:number};

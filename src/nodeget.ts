@@ -13,9 +13,12 @@ const messages = {
   NODE_OFFLINE:'节点未连接任务通道。',
   QUEUE_FULL:'节点任务队列已满，请稍后再试。',
   NATIVE_DISABLED:'节点未允许此原生诊断任务。',
+  EXECUTE_DENIED:'Token 未授权创建 execute 任务。',
   EXECUTE_DISABLED:'当前 Token 或节点未允许执行命令。',
   TOOL_MISSING:'节点找不到所需的诊断工具。',
   TOOL_UNAVAILABLE:'节点无法启动诊断工具，请检查是否已安装及可执行。',
+  TOOL_TIMEOUT:'节点诊断工具超时；没有重复下发。',
+  TOOL_DENIED:'节点诊断工具权限不足。',
   TOOL_FAILED:'诊断工具退出异常。',
   DATA_TRUNCATED:'节点截断了诊断输出，未作为完整报告展示。',
   PROBE_FAILED:'探测超时、被拒绝或目标不可达。',
@@ -40,10 +43,11 @@ function listConfig(raw:unknown):Set<string>|null{
 }
 interface Clock {now():number;sleep(ms:number):Promise<void>}
 const clock:Clock={now:()=>Date.now(),sleep:ms=>new Promise(r=>setTimeout(r,ms))};
-function rpcFailure(obj:Record<string,unknown>):never {
+function rpcFailure(obj:Record<string,unknown>,creatingExecute:boolean):never {
   const code=obj.code??obj.error_id;
   // Do not surface messages from an external API; some errors echo request parameters.
   const text=String(obj.message??obj.error_message??'').slice(0,2000);
+  if(creatingExecute&&code===102&&/Missing Task Create \(execute\) permission for this Agent/i.test(text))return fail('EXECUTE_DENIED');
   if(code===102||/permission denied|insufficient permissions/i.test(text))return fail('RPC_DENIED');
   if(/task queue is full/i.test(text))return fail('QUEUE_FULL');
   if(/not connected/i.test(text))return fail('NODE_OFFLINE');
@@ -54,6 +58,8 @@ function failure(k:TaskKind,error:unknown):never {
   if(/task not allowed/i.test(msg))return fail(k==='execute'?'EXECUTE_DISABLED':'NATIVE_DISABLED');
   if(k==='execute'){
     if(/allow_execute.*(?:disabled|false)/i.test(msg))return fail('EXECUTE_DISABLED');
+    if(/permission denied|operation not permitted|insufficient permissions/i.test(msg))return fail('TOOL_DENIED');
+    if(/\btimed out\b|\bdeadline exceeded\b|\boperation timeout\b/i.test(msg))return fail('TOOL_TIMEOUT');
     if(/command execution failed/i.test(msg))return fail('TOOL_UNAVAILABLE');
     if(/no such file or directory|executable file not found/i.test(msg))return fail('TOOL_MISSING');
   }
@@ -69,7 +75,11 @@ function unpack(k:TaskKind,raw:unknown):TaskValues[TaskKind] {
   if(k==='execute'){
     if(typeof v!=='string')return fail('BAD_RESPONSE');
     if(v.length>256*1024||/\[\.\.\. Output truncated, \d+ bytes omitted/i.test(v))return fail('DATA_TRUNCATED');
-    if(/\n\[Process exited with code -?\d+\]\s*$/.test(v))return fail('TOOL_FAILED');
+    if(/\n\[Process exited with code -?\d+\]\s*$/.test(v)){
+      if(/permission denied|operation not permitted|insufficient permissions/i.test(v))return fail('TOOL_DENIED');
+      if(/\btimed out\b|\bdeadline exceeded\b|\boperation timeout\b/i.test(v))return fail('TOOL_TIMEOUT');
+      return fail('TOOL_FAILED');
+    }
     return v;
   }
   if(k==='dns'){
@@ -114,9 +124,10 @@ export class NodeGet {
     let obj:unknown;
     try{obj=await this.rpc(method,{...params,token:this.env.NODEGET_TOKEN});}catch(e){if(e instanceof NodeGetError)throw e;return fail('RPC_ERROR');}
     if(!record(obj))return fail('BAD_RESPONSE');
-    if(record(obj.error))return rpcFailure(obj.error);
+    const creatingExecute=method==='task_create_task'&&record(params.task_type)&&Object.hasOwn(params.task_type,'execute');
+    if(record(obj.error))return rpcFailure(obj.error,creatingExecute);
     if(!Object.hasOwn(obj,'result'))return fail('BAD_RESPONSE');
-    if(record(obj.result)&&typeof obj.result.error_id==='number')return rpcFailure(obj.result);
+    if(record(obj.result)&&typeof obj.result.error_id==='number')return rpcFailure(obj.result,creatingExecute);
     return obj.result;
   }
   async listNodes():Promise<AgentNode[]>{
@@ -162,14 +173,7 @@ export class NodeGet {
     if(!Number.isSafeInteger(timeoutMs)||timeoutMs<1||timeoutMs>120000)return fail('CONFIG');
     const kind=checkInput(task);
     const stop=this.time.now()+timeoutMs;
-    let created:unknown;
-    try{created=await this.call('task_create_task',{target_uuid:id,task_type:task});}
-    catch(e){
-      // A refused create did not enqueue anything. A refused POLL is different:
-      // it must not trigger another task, because the first may still be running.
-      if(kind==='execute'&&e instanceof NodeGetError&&e.code==='RPC_DENIED')return fail('EXECUTE_DISABLED');
-      throw e;
-    }
+    const created=await this.call('task_create_task',{target_uuid:id,task_type:task});
     if(!record(created)||typeof created.id!=='number'||!Number.isSafeInteger(created.id)||created.id<1)return fail('BAD_RESPONSE');
     const condition=[{uuid:id},{task_id:created.id},{type:kind},{limit:1}];
     let delay=150;

@@ -160,9 +160,12 @@ var messages = {
   NODE_OFFLINE: "节点未连接任务通道。",
   QUEUE_FULL: "节点任务队列已满，请稍后再试。",
   NATIVE_DISABLED: "节点未允许此原生诊断任务。",
+  EXECUTE_DENIED: "Token 未授权创建 execute 任务。",
   EXECUTE_DISABLED: "当前 Token 或节点未允许执行命令。",
   TOOL_MISSING: "节点找不到所需的诊断工具。",
   TOOL_UNAVAILABLE: "节点无法启动诊断工具，请检查是否已安装及可执行。",
+  TOOL_TIMEOUT: "节点诊断工具超时；没有重复下发。",
+  TOOL_DENIED: "节点诊断工具权限不足。",
   TOOL_FAILED: "诊断工具退出异常。",
   DATA_TRUNCATED: "节点截断了诊断输出，未作为完整报告展示。",
   PROBE_FAILED: "探测超时、被拒绝或目标不可达。",
@@ -196,9 +199,10 @@ function listConfig(raw) {
   return new Set(a.map((s) => s.toLowerCase()));
 }
 var clock = { now: () => Date.now(), sleep: (ms2) => new Promise((r) => setTimeout(r, ms2)) };
-function rpcFailure(obj) {
+function rpcFailure(obj, creatingExecute) {
   const code = obj.code ?? obj.error_id;
   const text = String(obj.message ?? obj.error_message ?? "").slice(0, 2e3);
+  if (creatingExecute && code === 102 && /Missing Task Create \(execute\) permission for this Agent/i.test(text)) return fail("EXECUTE_DENIED");
   if (code === 102 || /permission denied|insufficient permissions/i.test(text)) return fail("RPC_DENIED");
   if (/task queue is full/i.test(text)) return fail("QUEUE_FULL");
   if (/not connected/i.test(text)) return fail("NODE_OFFLINE");
@@ -209,6 +213,8 @@ function failure(k, error) {
   if (/task not allowed/i.test(msg)) return fail(k === "execute" ? "EXECUTE_DISABLED" : "NATIVE_DISABLED");
   if (k === "execute") {
     if (/allow_execute.*(?:disabled|false)/i.test(msg)) return fail("EXECUTE_DISABLED");
+    if (/permission denied|operation not permitted|insufficient permissions/i.test(msg)) return fail("TOOL_DENIED");
+    if (/\btimed out\b|\bdeadline exceeded\b|\boperation timeout\b/i.test(msg)) return fail("TOOL_TIMEOUT");
     if (/command execution failed/i.test(msg)) return fail("TOOL_UNAVAILABLE");
     if (/no such file or directory|executable file not found/i.test(msg)) return fail("TOOL_MISSING");
   }
@@ -222,7 +228,11 @@ function unpack(k, raw) {
   if (k === "execute") {
     if (typeof v !== "string") return fail("BAD_RESPONSE");
     if (v.length > 256 * 1024 || /\[\.\.\. Output truncated, \d+ bytes omitted/i.test(v)) return fail("DATA_TRUNCATED");
-    if (/\n\[Process exited with code -?\d+\]\s*$/.test(v)) return fail("TOOL_FAILED");
+    if (/\n\[Process exited with code -?\d+\]\s*$/.test(v)) {
+      if (/permission denied|operation not permitted|insufficient permissions/i.test(v)) return fail("TOOL_DENIED");
+      if (/\btimed out\b|\bdeadline exceeded\b|\boperation timeout\b/i.test(v)) return fail("TOOL_TIMEOUT");
+      return fail("TOOL_FAILED");
+    }
     return v;
   }
   if (k === "dns") {
@@ -281,9 +291,10 @@ var NodeGet = class {
       return fail("RPC_ERROR");
     }
     if (!record(obj)) return fail("BAD_RESPONSE");
-    if (record(obj.error)) return rpcFailure(obj.error);
+    const creatingExecute = method === "task_create_task" && record(params.task_type) && Object.hasOwn(params.task_type, "execute");
+    if (record(obj.error)) return rpcFailure(obj.error, creatingExecute);
     if (!Object.hasOwn(obj, "result")) return fail("BAD_RESPONSE");
-    if (record(obj.result) && typeof obj.result.error_id === "number") return rpcFailure(obj.result);
+    if (record(obj.result) && typeof obj.result.error_id === "number") return rpcFailure(obj.result, creatingExecute);
     return obj.result;
   }
   async listNodes() {
@@ -325,13 +336,7 @@ var NodeGet = class {
     if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 12e4) return fail("CONFIG");
     const kind = checkInput(task);
     const stop = this.time.now() + timeoutMs;
-    let created;
-    try {
-      created = await this.call("task_create_task", { target_uuid: id, task_type: task });
-    } catch (e) {
-      if (kind === "execute" && e instanceof NodeGetError && e.code === "RPC_DENIED") return fail("EXECUTE_DISABLED");
-      throw e;
-    }
+    const created = await this.call("task_create_task", { target_uuid: id, task_type: task });
     if (!record(created) || typeof created.id !== "number" || !Number.isSafeInteger(created.id) || created.id < 1) return fail("BAD_RESPONSE");
     const condition = [{ uuid: id }, { task_id: created.id }, { type: kind }, { limit: 1 }];
     let delay = 150;
@@ -362,8 +367,6 @@ var SecurityError = class extends Error {
     this.status = status;
   }
 };
-var COOKIE = "lg_session";
-var sessions = /* @__PURE__ */ new Map();
 function passcode(env) {
   const x = env.ACCESS_PASSCODE;
   if (x === void 0 || x === "") return void 0;
@@ -377,23 +380,6 @@ function equalCode(a, b) {
   return diff === 0;
 }
 var deny = () => new SecurityError(401, "请先输入访问口令。");
-function cookieScope(request) {
-  const pathname = new URL(request.url).pathname;
-  const found = /^(\/(?:nodeget\/)?worker-route\/[A-Za-z0-9._-]+)(?:\/|$)/.exec(pathname);
-  if (!found) throw new SecurityError(403, "无法确定此 Worker 的 Cookie 路径。");
-  return found[1] + "/";
-}
-function sameOrigin(request, env) {
-  const origin = request.headers.get("origin");
-  if (request.headers.get("sec-fetch-site") === "cross-site") return false;
-  if (!origin) return true;
-  try {
-    const expected = env.PUBLIC_ORIGIN ? new URL(env.PUBLIC_ORIGIN).origin : new URL(request.url).origin;
-    return expected === origin;
-  } catch {
-    return false;
-  }
-}
 function clientKey(request) {
   return canonicalPeer(request.headers.get("NG-Connecting-IP") ?? "") ?? "shared";
 }
@@ -401,34 +387,7 @@ function assertAccess(request, env) {
   const secret = passcode(env);
   if (!secret) return;
   const header = request.headers.get("x-lg-passcode");
-  if (header !== null) {
-    if (!equalCode(header, secret)) throw deny();
-    return;
-  }
-  if (!sameOrigin(request, env)) throw new SecurityError(403, "拒绝跨站 Cookie 请求。");
-  const all = request.headers.get("cookie") || "";
-  if (all.length > 4096) throw deny();
-  const values = all.split(";").map((s) => s.trim()).filter((s) => s.startsWith(COOKIE + "="));
-  if (values.length !== 1) throw deny();
-  const sid = values[0].slice(COOKIE.length + 1), session = sessions.get(sid);
-  if (!session || session.expires <= Date.now() || !equalCode(session.secret, secret)) {
-    sessions.delete(sid);
-    throw deny();
-  }
-}
-function issueAccessCookie(request, env) {
-  const secret = passcode(env);
-  if (!secret || !equalCode(request.headers.get("x-lg-passcode") || "", secret)) throw deny();
-  if (!sameOrigin(request, env)) throw new SecurityError(403, "拒绝跨站登录。");
-  const path = cookieScope(request), now = Date.now();
-  for (const [id2, s] of sessions) if (s.expires <= now || s.secret !== secret) sessions.delete(id2);
-  if (sessions.size >= 256) throw new SecurityError(429, "登录会话已满，请稍后再试。");
-  const globals = globalThis;
-  const id = typeof globals.randomUUID === "function" ? globals.randomUUID() : globals.crypto?.randomUUID?.();
-  if (typeof id !== "string" || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(id))
-    throw new SecurityError(503, "无法签发会话；请使用访问口令请求头。");
-  sessions.set(id, { secret, expires: now + 18e5 });
-  return COOKIE + "=" + id + "; Path=" + path + "; Max-Age=1800; Secure; HttpOnly; SameSite=Strict";
+  if (header === null || !equalCode(header, secret)) throw deny();
 }
 var DEFAULTS = { perMinute: 12, maxConcurrent: 4, leaseMs: 9e4, maxPeers: 2048 };
 function within(n, f, cap) {
@@ -620,6 +579,7 @@ function parseNexttrace(raw) {
     if (!hops.has(key)) hops.set(key, make(ttl, ip));
     return hops.get(key);
   }
+  let count = 0;
   for (let n = 0; n < groups.length; n++) {
     const attempts = groups[n];
     if (attempts === null || Array.isArray(attempts) && !attempts.length) {
@@ -629,16 +589,19 @@ function parseNexttrace(raw) {
     if (!Array.isArray(attempts) || attempts.length > 128) invalid2("NextTrace Hop");
     for (const attempt of attempts) {
       const o = record2(attempt);
+      count++;
       if (typeof o.Success !== "boolean") invalid2("NextTrace Success");
       const ttl = ttlOf(o.TTL) ?? n + 1;
       const ip = o.Success ? ipOf(record2(o.Address).IP) ?? ipOf(o.Address) : null;
+      const ns = ms(o.RTT);
+      if (o.Success && (!ip || ns === null)) invalid2("NextTrace address/RTT");
       const h = get(ttl, ip);
       if (!ip) continue;
-      const ns = ms(o.RTT);
-      if (ns !== null) h.rtts.push(round(ns / 1e6));
+      h.rtts.push(round(ns / 1e6));
       geo(h, o.Geo);
     }
   }
+  if (!count) invalid2("NextTrace attempts");
   const result = [...hops.values()];
   for (const h of result) h.avgMs = average(h.rtts);
   return result;
@@ -799,7 +762,10 @@ function publicError(e) {
     const map = {
       NATIVE_DISABLED: [403, "节点未允许此类原生诊断任务。"],
       PROBE_FAILED: [422, "目标未响应或拒绝连接。"],
-      EXECUTE_DISABLED: [403, "Token 或节点未允许执行工具；请检查 execute 授权与 allow_execute。"],
+      EXECUTE_DISABLED: [403, "节点未允许执行工具；请检查 allow_task_type 或 allow_execute。"],
+      EXECUTE_DENIED: [403, "Token 未授权创建 execute 任务。"],
+      TOOL_DENIED: [403, "节点诊断工具权限不足。"],
+      TOOL_TIMEOUT: [504, "节点诊断工具超时；没有重复下发。"],
       TOOL_MISSING: [422, "节点未安装所需工具。"],
       CONFIG: [503, "Worker 配置不完整，请检查 Token 及环境变量。"],
       TARGET_DENIED: [403, "节点或目标未获允许。"],
@@ -924,7 +890,7 @@ async function diagnose(raw, env, client, limits2, lookup) {
       release();
       return v;
     } catch (e) {
-      if (hasCode(e, "PROBE_FAILED", "NATIVE_DISABLED", "EXECUTE_DISABLED", "TOOL_UNAVAILABLE", "TOOL_MISSING", "TOOL_FAILED", "DATA_TRUNCATED", "NODE_OFFLINE", "QUEUE_FULL", "TASK_FAILED")) release();
+      if (hasCode(e, "PROBE_FAILED", "NATIVE_DISABLED", "EXECUTE_DISABLED", "EXECUTE_DENIED", "TOOL_DENIED", "TOOL_TIMEOUT", "TOOL_UNAVAILABLE", "TOOL_MISSING", "TOOL_FAILED", "DATA_TRUNCATED", "NODE_OFFLINE", "QUEUE_FULL", "TASK_FAILED")) release();
       throw e;
     }
   }
@@ -945,18 +911,29 @@ async function diagnose(raw, env, client, limits2, lookup) {
   }
   async function trace(ip2, brief = false) {
     const max = brief ? "18" : "30", choices = [
-      ["nexttrace", ["--traceroute", "--json", "-M", "--no-rdns", "--language", "cn", "--queries", "1", "--max-hops", max, "--timeout", "1000", ip2], parseNexttrace],
+      ["nexttrace", ["--json", "-M", "--no-rdns", "--language", "cn", "--queries", "1", "--max-hops", max, "--timeout", "1000", ip2], parseNexttrace],
       ["mtr", ["-n", "-r", "-w", "-z", "-c", brief ? "2" : "5", "--max-ttl", max, "--json", ip2], parseMtr],
       ["traceroute", ["-n", "-m", max, "-q", "1", "-w", "1", ip2], parseTraceroute]
     ];
     for (const [which, argv, parse] of choices) {
+      let output;
       try {
-        const hops = parse(await tool(which, [...argv], 35e3));
-        await enrich(hops, env.ASN_ENRICHMENT === "ripe");
-        return { source: which, hops, notice: which === "nexttrace" ? "" : "已回退至 " + which + "；上游未返回的 ASN 和地理位置保留为空。" };
+        output = await tool(which, [...argv], 35e3);
       } catch (e) {
-        if (!hasCode(e, "TOOL_UNAVAILABLE", "TOOL_MISSING", "TOOL_FAILED") || which === "traceroute") throw e;
+        if (which === "traceroute" || !hasCode(e, "TOOL_UNAVAILABLE", "TOOL_MISSING", "TOOL_FAILED")) throw e;
+        continue;
       }
+      let hops;
+      try {
+        hops = parse(output);
+      } catch (e) {
+        if (/permission denied|operation not permitted|insufficient permissions/i.test(output)) throw new NodeGetError("TOOL_DENIED");
+        if (/\btimed out\b|\bdeadline exceeded\b|\boperation timeout\b/i.test(output)) throw new NodeGetError("TOOL_TIMEOUT");
+        if (which === "traceroute") throw e;
+        continue;
+      }
+      await enrich(hops, env.ASN_ENRICHMENT === "ripe");
+      return { source: which, hops, notice: which === "nexttrace" ? "" : "已回退至 " + which + "；上游未返回的 ASN 和地理位置保留为空。" };
     }
     throw new Error("trace");
   }
@@ -986,7 +963,7 @@ async function diagnose(raw, env, client, limits2, lookup) {
       try {
         return native ? await nativeDns(ip2) : await dig(ip2);
       } catch (e) {
-        if (!native && hasCode(e, "EXECUTE_DISABLED", "TOOL_UNAVAILABLE", "TOOL_MISSING")) {
+        if (!native && hasCode(e, "EXECUTE_DISABLED", "EXECUTE_DENIED", "TOOL_UNAVAILABLE", "TOOL_MISSING")) {
           native = true;
           try {
             return await nativeDns(ip2);
@@ -1025,7 +1002,7 @@ async function diagnose(raw, env, client, limits2, lookup) {
       if (!r.ip || normalizeHost(r.ip) !== ip2) throw new Error("unexpected peer");
       return { mode, node, target: http.url, source: "curl", ...r, dnsMs: agentDns, notice: agentDns === null ? isPublicIP(host) ? "IP 直连，无 DNS 阶段。" : "探针未提供 DNS 耗时，已固定 Worker 校验过的公网地址。" : "DNS 为探针独立查询耗时；其余阶段为固定解析 IP 后的 HEAD 请求。TTFB 和总耗时从 curl 启动计，不含前置 DNS。" };
     } catch (e) {
-      if (!hasCode(e, "EXECUTE_DISABLED", "TOOL_UNAVAILABLE", "TOOL_MISSING")) throw e;
+      if (!hasCode(e, "EXECUTE_DISABLED", "EXECUTE_DENIED", "TOOL_UNAVAILABLE", "TOOL_MISSING")) throw e;
       const value = parseNativeTcp({ tcp_ping: await send({ tcp_ping: formatIP(ip2) + ":" + http.port }) });
       return { mode, node, target: http.url, source: "tcp_ping", status: null, version: null, ip: ip2, dnsMs: agentDns, tcpMs: value.latencyMs, tlsMs: null, ttfbMs: null, totalMs: null, waitMs: null, transferMs: null, notice: "此节点无法执行 curl。原生 http_ping 不能固定域名或禁止重定向；仅验证 TCP 握手，不代表 HTTP/TLS 成功。" };
     }
@@ -1049,6 +1026,7 @@ var renderPage = () => `<!doctype html>
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-1VjMY2VYSOlkyvpmoE5LBrBP82O23VyjMnGpDX3Rpi0='; style-src 'sha256-C9X4btF+rSp5qaGQXVNPQYBSbk+yCJRLsL2U3Afqz3A='; connect-src 'self'; base-uri 'none'; form-action 'none'">
   <meta name="referrer" content="no-referrer">
   <title>Looking Glass · NodeGet</title>
   <style>:root{color-scheme:dark;--bg:#0b0d10;--card:#13161b;--field:#0e1115;--border:#2a2f37;--ink:#edf2f4;--muted:#a9b5bf;--sub:#8f9ca8;--accent:#77e9c2;--tint:#18372e;--alert:#f2c37c;--danger:#ff9e95;--bar:#19352e;--line:#336655;--sans:system-ui,-apple-system,"Segoe UI","Microsoft YaHei",sans-serif;--mono:ui-monospace,SFMono-Regular,Consolas,"Liberation Mono",monospace}
@@ -1437,13 +1415,12 @@ var renderPage = () => `<!doctype html>
 </body>
 </html>
 `;
-var pageCSP = () => "default-src 'none'; script-src 'sha256-1VjMY2VYSOlkyvpmoE5LBrBP82O23VyjMnGpDX3Rpi0='; style-src 'sha256-C9X4btF+rSp5qaGQXVNPQYBSbk+yCJRLsL2U3Afqz3A='; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'";
 
 // src/worker.ts
 var limits = new Limits({ perMinute: 12, maxConcurrent: 4, leaseMs: 6e5 });
-var common = { "cache-control": "no-store", "referrer-policy": "no-referrer", "x-content-type-options": "nosniff" };
-function json2(value, status = 200, extra = {}) {
-  return new Response(JSON.stringify(value), { status, headers: { ...common, "content-type": "application/json; charset=utf-8", ...extra } });
+var common = { "cache-control": "no-store" };
+function json2(value, status = 200) {
+  return new Response(JSON.stringify(value), { status, headers: { ...common, "content-type": "application/json; charset=utf-8" } });
 }
 function object(v) {
   if (v === null || typeof v !== "object" || Array.isArray(v)) throw new TargetError("请求必须是 JSON 对象。");
@@ -1488,37 +1465,25 @@ async function bootstrap(env) {
   const cfg = config(env), nodes = await new NodeGet(env).listNodes();
   return { nodes: nodes.map((n) => ({ id: n.id, name: n.name })), quickTargets: cfg.quickTargets, publicMode: cfg.publicMode };
 }
-function framePolicy(env) {
-  const csp = pageCSP(), raw = env.DASHBOARD_ORIGIN;
-  if (raw === void 0 || raw === "") return csp;
-  try {
-    if (typeof raw !== "string" || raw.length > 320 || !/^https:\/\/(?:[A-Za-z0-9.-]+|\[[A-Fa-f0-9:]+\])(?::[0-9]{1,5})?$/.test(raw)) throw 0;
-    const origin = new URL(raw).origin;
-    return csp.replace("frame-ancestors 'self'", "frame-ancestors 'self' " + origin);
-  } catch {
-    throw new SecurityError(503, "DASHBOARD_ORIGIN 必须为单个 HTTPS origin，不含路径。");
-  }
-}
 async function onRoute(req, env, _ctx) {
   try {
     const url = new URL(req.url), api = url.searchParams.get("api"), method = req.method.toUpperCase();
     if (!api) {
-      if (method !== "GET" && method !== "HEAD") return json2({ error: "仅支持 GET / HEAD。" }, 405, { allow: "GET, HEAD" });
-      return new Response(method === "HEAD" ? null : renderPage(), { headers: { ...common, "content-security-policy": framePolicy(env), "content-type": "text/html; charset=utf-8" } });
+      if (method !== "GET" && method !== "HEAD") return json2({ error: "仅支持 GET / HEAD。" }, 405);
+      return new Response(method === "HEAD" ? null : renderPage(), { headers: { ...common, "content-type": "text/html; charset=utf-8" } });
     }
-    if (api !== "bootstrap" && api !== "run" && api !== "login") return json2({ error: "接口不存在。" }, 404);
+    if (api !== "bootstrap" && api !== "run") return json2({ error: "接口不存在。" }, 404);
     const expected = api === "bootstrap" ? "GET" : "POST";
-    if (method !== expected) return json2({ error: "请求方式错误。" }, 405, { allow: expected });
+    if (method !== expected) return json2({ error: "请求方式错误。" }, 405);
     limits.charge(clientKey(req));
     assertAccess(req, env);
-    if (api === "login") return json2({ ok: true }, 200, { "set-cookie": issueAccessCookie(req, env) });
     if (api === "bootstrap") return json2(await bootstrap(env));
     const input = await body(req);
     if (input.mode === "carriers") limits.charge(clientKey(req), Date.now(), 5);
     return json2({ result: await diagnose(input, env, new NodeGet(env), limits) });
   } catch (e) {
     const { error, status } = publicError(e);
-    return json2({ error }, status, status === 429 ? { "retry-after": "60" } : {});
+    return json2({ error }, status);
   }
 }
 async function onCall(params, env, _ctx) {

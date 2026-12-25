@@ -12,7 +12,7 @@
 | --- | --- | --- |
 | HTTP / TLS | 探针 DNS 查询 + 固定公网地址的 curl HEAD 阶段测速、HTTP 状态和瀑布图 | 无 `execute` 或 curl 时只做原生 TCP 连接测试，明确标注未测试 HTTP/TLS |
 | Ping | 多次 NodeGet 原生 `ping`，统计收发、丢包、最小/平均/最大延迟和抖动 | 无需 `allow_execute` |
-| Traceroute | NextTrace JSON、MTR JSON、traceroute 数字输出，逐跳 RTT / ASN / 运营商 / 地理位置 | 工具不可用时依次降级；未知 ASN 或地点保留为空 |
+| Traceroute | NextTrace JSON、MTR JSON、traceroute 数字输出，逐跳 RTT / ASN / 运营商 / 地理位置 | 工具不可用或输出不兼容时依次降级；未知 ASN 或地点保留为空 |
 | TCP | NodeGet 原生 `tcp_ping`，单目标 `host:port` | 无需 `allow_execute` |
 | DNS | 固定五个公共解析器查询 A/AAAA、比较答案和 TTL | 改用原生 `dns`，TTL 显示未知 |
 | 三网连测 | 深圳、上海、北京的电信 / 联通 / 移动参考 IP，有限并发 Ping 和路径摘要 | 无执行权限时仍展示 Ping，路径不可用时明示 |
@@ -38,12 +38,30 @@ npm run check
 {
   "NODEGET_TOKEN": "YOUR_DEDICATED_TOKEN",
   "NODEGET_AGENT_UUIDS": "00000000-0000-0000-0000-000000000001",
-  "ACCESS_PASSCODE": "REPLACE_WITH_A_LONG_RANDOM_PASSCODE",
-  "PUBLIC_ORIGIN": "https://your-nodeget.example"
+  "ACCESS_PASSCODE": "REPLACE_WITH_A_LONG_RANDOM_PASSCODE"
 }
 ```
 
-4. 直接访问 `https://your-nodeget.example/nodeget/worker-route/looking-glass/`。在 Dashboard 的 Extension 管理中创建「快捷 Extension」，输入名称并选择刚创建的 Worker。实际节点页面 iframe 入口为 `/nodeget/worker-route/looking-glass/index.html#?token=nothing&node=<AGENT_UUID>&theme=dark`；页面仅读取节点和主题，丢弃 fragment Token。若 Dashboard 与 Worker 不同源，设置下表的 `DASHBOARD_ORIGIN`；若 Dashboard 版本没有快捷入口，直接 URL 仍可使用。无需另外上传 static-worker 资源包。
+4. 直接访问 `https://your-nodeget.example/nodeget/worker-route/looking-glass/`。在 Dashboard 的 Extension 管理中创建「快捷 Extension」，输入名称并选择刚创建的 Worker。NodeGet 0.6.0 Dashboard 的快捷入口为 `@index.html`，实际 iframe URL 为 `/worker-route/looking-glass/index.html#?token=nothing&node=<AGENT_UUID>&theme=dark`。页面仅读取节点和主题，丢弃 fragment Token。反向代理须同时放行旧 `/worker-route/` 和新 `/nodeget/worker-route/` 前缀，并保留原始路径；无需上传额外静态资源。
+
+例如在现有的 Caddy HTTPS 站点中增加以下规则（将上游地址改为实际 NodeGet Server）：
+
+```caddyfile
+@lookingGlass path /worker-route/looking-glass /worker-route/looking-glass/* /nodeget/worker-route/looking-glass /nodeget/worker-route/looking-glass/*
+log_skip @lookingGlass
+handle @lookingGlass {
+    header {
+        Content-Security-Policy "frame-ancestors 'self'"
+        X-Content-Type-Options nosniff
+        Referrer-Policy no-referrer
+    }
+    reverse_proxy 127.0.0.1:8080
+}
+```
+
+若启用 Caddy access log，上述 `log_skip` 避免记录诊断请求中的自定义口令头；其他代理同样需删除或脱敏 `X-LG-Passcode`，不得记录请求头或启用泄露凭证的调试日志。
+
+同源 Dashboard 可直接嵌入；不同源时，在上面的 `frame-ancestors` 中追加实际 Dashboard origin（例如 `https://dashboard.example`），不要使用通配来源。NodeGet 0.6.0 不会转发 Worker 的 CSP 响应头，面板已内置 hash CSP meta；禁止其他站点嵌入必须由反向代理配置，meta 无法限制 frame ancestors。
 
 ## 配置
 
@@ -52,9 +70,7 @@ npm run check
 | `NODEGET_TOKEN` | 必填，专用 Token；仅 Worker 内部使用 |
 | `NODEGET_AGENT_UUIDS` | 强烈建议配置，获授权的 UUID，以逗号分隔或 JSON 数组字符串。多个 UUID 需分别匹配 Token scopes；省略时自动发现需额外全局 `monitoring_uuid: list` 权限，仍建议按探针授权 |
 | `ONLINE_WINDOW_MS` | `90000`，按最近动态上报估计在线；任务通道实际连接由 NodeGet 判定 |
-| `ACCESS_PASSCODE` | 不设置时为公开模式，仅支持管理员预设目标与端口；设置后通过 `X-LG-Passcode` 或短期 Secure/HttpOnly Cookie 认证，可诊断严格校验的单个公网目标。通过 HTTPS 使用强随机口令 |
-| `PUBLIC_ORIGIN` | 可选，反向代理后的外部 HTTPS origin，例如 `https://your-nodeget.example`，不带路径 |
-| `DASHBOARD_ORIGIN` | 可选，快捷 Extension Dashboard 的确切 HTTPS origin（无路径）；默认只允许同源嵌入。跨站 iframe 可用内存中的口令 Header，无需第三方 Cookie |
+| `ACCESS_PASSCODE` | 不设置时为公开模式，仅支持管理员预设目标与端口；设置后每次 API 请求通过 `X-LG-Passcode` 认证（口令仅保存在当前页面内存，不使用 Cookie），可诊断严格校验的单个公网目标。通过 HTTPS 使用强随机口令 |
 | `QUICK_TARGETS` | JSON 字符串数组，格式 `[{"label":"Cloudflare","target":"1.1.1.1"}]`；默认 Cloudflare、OpenAI、Netflix、深圳三网 |
 | `CARRIER_TARGETS` | 同上格式；默认九个深圳/上海/北京三网参考地址，可按运营权和用途替换 |
 | `PUBLIC_TCP_PORTS` | `80,443`；公开 HTTP 也使用此端口限制，且只允许根路径 |
@@ -64,14 +80,23 @@ npm run check
 
 ### 可选探针工具
 
-原生 Ping、TCP 和 DNS 仅依赖现有 Agent。仅在你控制且适合诊断的探针上安装 `curl`、`dig`（Debian/Ubuntu 为 `dnsutils`）、`mtr`、`traceroute`；NextTrace 建议使用其 [官方项目安装说明](https://github.com/nxtrace/NTrace-core)，确认安装版本支持 JSON 与禁止地图上传选项；调用时禁用 TraceMap 发布，NextTrace 自身的地理/ASN 数据提供方仍可能接收必要查询。执行类诊断需要 Agent 配置允许 `allow_execute`。启用此权限前确认 Agent 权限、网络隔离和专用 Token 范围；不对公网暴露 NodeGet 执行凭证。
+原生 Ping、TCP 和 DNS 仅依赖现有 Agent。仅在你控制且适合诊断的探针上安装 `curl`、`dig`（Debian/Ubuntu 为 `dnsutils`）、`mtr`、`traceroute`；NextTrace 建议使用其 [官方项目安装说明](https://github.com/nxtrace/NTrace-core)，确认安装版本支持 JSON 与禁止地图上传选项；调用时禁用 TraceMap 发布，NextTrace 自身的地理/ASN 数据提供方仍可能接收必要查询。NextTrace 使用 `--json -M --no-rdns --language cn --queries 1 --max-hops 30 --timeout 1000 <公网IP>`；若工具缺失、明确执行失败或输出格式不兼容，则回退至 MTR 或 traceroute。拒绝权限、节点离线、队列已满、RPC 失败或超时不会触发重复下发；截断输出不自动重试。
+
+在 Agent 的对应 Server 配置中，**非空 `allow_task_type` 列表优先于所有单项 `allow_*` 开关**。建议直接将所需项目加入已有白名单：
+
+```toml
+allow_task_type = ["ping", "tcp_ping", "dns", "execute"]
+```
+
+若希望继续使用旧开关，先清空该列表（`allow_task_type = []`），再设置 `allow_icmp_ping = true`、`allow_tcp_ping = true`、`allow_dns = true`、`allow_execute = true`。仅允许 `tcp_ping` 时，TCP 与 HTTP 的 TCP 降级可用；Ping、DNS、Traceroute 及完整三网连测仍不具备权限。执行类诊断还需要专用 Token 授权创建和读取 `execute`；省略其创建权限可按原生功能降级，不会将路由追踪重复下发。启用执行前确认 Agent 权限、网络隔离和专用 Token 范围。
 
 ## 安全和指标边界
 
 - 目标白名单语法、IPv4/IPv6 公网地址过滤、A/AAAA 全量检查和固定 IP 连接；不接受用户命令、地址范围、任意 DNS 服务器、URL 凭证或跟随重定向。curl 使用结构化 `cmd + args`，禁用环境代理和默认配置，保留原始 Host/SNI。
 - NodeGet 原生 `http_ping` 的 URL 接口无法固定连接地址，也无法禁止重定向。当前上游实现会跟随重定向，因此不用于安全降级；无 curl 时只展示 TCP 连通和握手延迟，不编造 HTTP 阶段。
 - 独立 DNS 查询耗时与 curl 的连接阶段分开；TTFB / curl 总耗时不含前置 DNS 查询，无法取得的值显示未知。原生 ping 返回单个 RTT，丢包率由多个独立任务的明确探测结果计算；任务队列/服务故障不当作线路丢包。DNS 答案不同可能是 CDN、地域策略或 TTL 的正常差异，不能据此断定污染；ASN 不能单独证明精品线路。
-- 每个 Worker runtime 默认每个 TCP 对端每分钟 12 个请求额度（一次三网连测计 6），最多 4 个在途 Agent Task、全 runtime 每分钟最多 90 次任务下发、单次诊断最多 64 个 Task；超时未确认结束的任务保留至本次下发后 10 分钟（参考 Agent 外层任务超时），不会保证取消已经发出的任务。NodeGet 注入的 `NG-Connecting-IP` 是 TCP 对端，反代后多个访客可能共享桶，不信任任意 XFF。runtime 清理、更新、重启和多主控不共享内存计数；公网生产部署应另加可信入口限流、请求超时与出站网络隔离，限制真实探针权限。
+- 每个 Worker runtime 默认每个 TCP 对端每分钟 12 个请求额度（一次三网连测计 6），最多 4 个在途 Agent Task、全 runtime 每分钟最多 90 次任务下发、单次诊断最多 64 个 Task；超时未确认结束的任务保留至本次下发后 10 分钟（参考 Agent 外层任务超时），不会保证取消已经发出的任务。NodeGet 注入的 `NG-Connecting-IP` 是 TCP 对端，反向代理在本机时，该地址通常是 127.0.0.1，所有访客共用一个桶；不信任任意 XFF。runtime 清理、更新、重启和多主控不共享内存计数；公网生产部署应另加可信入口限流、请求超时与出站网络隔离，限制真实探针权限。
+- NodeGet 0.6.0 仅允许 Worker 的八种响应头：`content-type`、`content-length`、`cache-control`、`last-modified`、`etag` 和三种 `access-control-allow-*`（origin、methods、headers）；不转发 `Set-Cookie`、CSP、`X-Content-Type-Options` 或 `Retry-After`。Cookie 登录端点不再提供；CSP 的脚本和样式 hash 由构建写入 HTML meta。
 - 不在 HTML、客户端 JS 或错误详情输出 NodeGet Token、Task Token 或 Agent 私有配置。只提供固定诊断 API，不提供通用 RPC/执行接口；保护模式下禁用 `onCall`（NodeGet 可能记录 RPC 参数，避免将口令存入日志），公开模式可用 `onCall({action:"bootstrap"}, env, ctx)` 或 `onCall({action:"run",input:{node,mode,target}}, env, ctx)`，限制和 HTTP 入口相同。第三方 ASN 补全默认关闭。
 
 ## 浏览器冒烟测试
@@ -82,6 +107,6 @@ npm run check
 
 - [Worker 架构](https://nodeget.com/guide/js-worker/architecture)、[运行时注入](https://nodeget.com/api/js_worker/injected)、[HTTP 路由](https://nodeget.com/api/js_worker/route)、[Extension](https://nodeget.com/guide/advanced/extension)
 - [Task 类型](https://nodeget.com/api/task/)、[Task CRUD](https://nodeget.com/api/task/crud)、[Agent UUID](https://nodeget.com/api/agent_uuid/crud)、[Monitoring](https://nodeget.com/api/monitoring/query)、[KV](https://nodeget.com/api/kv/crud)、[Token](https://nodeget.com/api/token/)
-- 实现核对上游 [NodeGet 参考源码 782507b](https://github.com/NodeSeekDev/NodeGet/tree/782507b053d0841b5aada3d4280d26ac6181fb47)；[快捷 Extension 对应前端源码](https://github.com/NodeSeekDev/NodeGet-board/blob/1814ad0db327c89b4637d69e67f9eca899cffb06/src/composables/useExtensions.ts#L680-L753)。本仓库测试使用模拟 RPC、固定输出样本和 QuickJS WASM，不代表已通过真实 NodeGet 服务、真实 Agent 或所有操作系统的联调。
+- 实现核对上游 [NodeGet Server/Agent 0.6.0（e6df6bd）](https://github.com/NodeSeekDev/NodeGet/tree/e6df6bd873e0cd6d458f86293bdbd6d18788192a)；[路由及响应头过滤源码](https://github.com/NodeSeekDev/NodeGet/blob/e6df6bd873e0cd6d458f86293bdbd6d18788192a/server/src/subcommands/serve.rs#L663-L678)；[Agent 权限判断](https://github.com/NodeSeekDev/NodeGet/blob/e6df6bd873e0cd6d458f86293bdbd6d18788192a/agent/src/tasks/mod.rs#L146-L175)；[快捷 Extension 对应前端源码](https://github.com/NodeSeekDev/NodeGet-board/blob/1814ad0db327c89b4637d69e67f9eca899cffb06/src/composables/useExtensions.ts#L680-L753)。本仓库测试使用模拟 RPC、固定输出样本和 QuickJS WASM，不代表已通过真实 NodeGet 服务、真实 Agent 或所有操作系统的联调。
 
 MIT

@@ -76,11 +76,68 @@ test('optional enrichment submits only public IPs, deduplicates, and labels unkn
   assert.equal(fetched.length,2);assert.ok(!fetched.some(s=>s.includes('10.77.0.1')));
   assert.ok('hops'in result&&result.hops);assert.equal(result.hops[0].asn,null);assert.equal(result.hops[2].operator,'TATA COMMUNICATIONS');
 });
-test('execute-create permission denial safely downgrades; polling permission denial never duplicates a live task',async()=>{
-  for(const [phase,wanted] of [['task_create_task','EXECUTE_DISABLED'],['task_query','RPC_DENIED']]){
+test('exact execute-create permission absence is distinct from other RPC denials; neither permits more tracing tools',async()=>{
+  for(const [phase,msg,wanted] of [
+    ['task_create_task','Permission denied: Permission Denied: Missing Task Create (execute) permission for this Agent','EXECUTE_DENIED'],
+    ['task_create_task','generic permission denied','RPC_DENIED'],
+    ['task_query','Permission denied: Permission Denied: Missing Task Create (execute) permission for this Agent','RPC_DENIED'],
+  ]){
     const calls:string[]=[];
-    const n=new NodeGet(env,m=>{calls.push(m);return m===phase?{error:{code:102,message:'forbidden'}}:{result:{id:123}};});
+    const n=new NodeGet(env,m=>{calls.push(m);return m===phase?{error:{code:102,message:msg}}:{result:{id:123}};});
     await assert.rejects(n.runTask(id,{execute:{cmd:'curl',args:[]}}),e=>e instanceof NodeGetError&&e.code===wanted);
     assert.deepEqual(calls,phase==='task_create_task'?['task_create_task']:['task_create_task','task_query']);
   }
+  const tried:string[]=[];
+  const r=await run('http','1.1.1.1',t=>{tried.push(Object.keys(t)[0]);if('execute' in t)throw new NodeGetError('EXECUTE_DENIED');return 5;});
+  assert.equal(r.source,'tcp_ping');assert.deepEqual(tried,['execute','tcp_ping']);
+});
+test('NextTrace 1.7.x finite JSON path (nested Go Hops, ns RTT) uses exact legacy-compatible argv',async()=>{
+  const commands:string[]=[];
+  // Synthetic response from Go trace.Result/Hop and IPGeoData in v1.7.7:
+  // Hops[][], net.IPAddr, time.Duration ns, optional StopReason, TraceMapUrl.
+  const fixture=JSON.stringify({Hops:[
+    [{Success:false,Address:null,Hostname:'',TTL:1,RTT:0,Error:{},Geo:null,Lang:'cn',MPLS:null}],
+    [{Success:true,Address:{IP:'1.1.1.1',Zone:''},Hostname:'',TTL:2,RTT:12345678,Error:null,Geo:{asnumber:'13335',country:'美国',isp:'Cloudflare'},Lang:'cn',MPLS:null}],
+  ],StopReason:{hop:2,reason:'destination_reached'},TraceMapUrl:''});
+  const result=await run('trace','1.1.1.1',t=>{
+    assert.ok('execute'in t);commands.push(t.execute.cmd);
+    assert.deepEqual(t.execute.args,['--json','-M','--no-rdns','--language','cn','--queries','1','--max-hops','30','--timeout','1000','1.1.1.1']);
+    return fixture;
+  });
+  assert.deepEqual(commands,['nexttrace']);assert.equal(result.source,'nexttrace');
+  assert.ok('hops'in result&&result.hops);assert.equal(result.hops[0].avgMs,null);
+  assert.equal(result.hops[1].avgMs,12.346);assert.equal(result.hops[1].asn,'AS13335');
+});
+test('terminal exit-0 usage/unknown argument, malformed JSON and incompatible Hops fall back through MTR to traceroute',async()=>{
+  for(const bad of ['Usage: nexttrace [options] target\nUnknown argument --json','{BROKEN','{"unexpected":[]}',
+    '{"Hops":[[{"Success":true,"Address":{"IP":"not-an-ip"},"RTT":12345}]]}']){
+    const commands:string[]=[];
+    const result=await run('trace','1.1.1.1',t=>{
+      assert.ok('execute'in t);commands.push(t.execute.cmd);
+      if(t.execute.cmd==='nexttrace')return bad;
+      if(t.execute.cmd==='mtr')return JSON.stringify({report:{hubs:[{count:1,host:'1.1.1.1',ASN:'AS13335',Avg:7,'Loss%':0}]}});
+      return assert.fail('MTR parsed, do not run traceroute');
+    });
+    assert.equal(result.source,'mtr');assert.deepEqual(commands,['nexttrace','mtr']);
+  }
+  const cmds:string[]=[];
+  const r=await run('trace','1.1.1.1',t=>{
+    assert.ok('execute'in t);cmds.push(t.execute.cmd);
+    return t.execute.cmd==='traceroute'?'1  1.1.1.1  4.5 ms':'usage';
+  });
+  assert.equal(r.source,'traceroute');assert.deepEqual(cmds,['nexttrace','mtr','traceroute']);
+});
+test('explicit permissions, offline, queue full, RPC failures, timeout, and truncated data do not run alternative tools',async()=>{
+  for(const code of ['EXECUTE_DENIED','EXECUTE_DISABLED','TOOL_DENIED','RPC_DENIED','NODE_OFFLINE','QUEUE_FULL','RPC_ERROR','TIMEOUT','TOOL_TIMEOUT','TASK_FAILED','DATA_TRUNCATED'] as const){
+    const tried:string[]=[];
+    await assert.rejects(run('trace','1.1.1.1',t=>{assert.ok('execute'in t);tried.push(t.execute.cmd);throw new NodeGetError(code);}),e=>e instanceof NodeGetError&&e.code===code);
+    assert.deepEqual(tried,['nexttrace']);
+  }
+  for(const [output,code] of [['permission denied','TOOL_DENIED'],['network operation timed out','TOOL_TIMEOUT']]){
+    let count=0;
+    await assert.rejects(run('trace','1.1.1.1',()=>{count++;return output;}),e=>e instanceof NodeGetError&&e.code===code);
+    assert.equal(count,1);
+  }
+  {let count=0; const ok=await run('trace','1.1.1.1',()=>{count++;return '{"Hops":[[{"Success":false,"Address":null,"RTT":0}]]}';});
+    assert.equal(count,1);assert.equal(ok.source,'nexttrace');}
 });

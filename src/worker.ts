@@ -1,13 +1,14 @@
 import {NodeGet} from './nodeget';
 import {diagnose,config,publicError,type Env} from './diagnostics';
-import {assertAccess,clientKey,issueAccessCookie,Limits,SecurityError} from './security';
+import {assertAccess,clientKey,Limits,SecurityError} from './security';
 import {TargetError} from './validators';
-import {renderPage,pageCSP} from './ui';
+import {renderPage} from './ui';
 
 const limits=new Limits({perMinute:12,maxConcurrent:4,leaseMs:600_000});
-const common={'cache-control':'no-store','referrer-policy':'no-referrer','x-content-type-options':'nosniff'};
-function json(value:unknown,status=200,extra:Record<string,string>={}){
-  return new Response(JSON.stringify(value),{status,headers:{...common,'content-type':'application/json; charset=utf-8',...extra}});
+// NodeGet 0.6.0 forwards only an explicit response-header allowlist.
+const common={'cache-control':'no-store'};
+function json(value:unknown,status=200){
+  return new Response(JSON.stringify(value),{status,headers:{...common,'content-type':'application/json; charset=utf-8'}});
 }
 type ReqData=Record<string,unknown>;
 function object(v:unknown):ReqData {
@@ -31,32 +32,22 @@ async function bootstrap(env:Env){
   const cfg=config(env),nodes=await new NodeGet(env).listNodes();
   return {nodes:nodes.map(n=>({id:n.id,name:n.name})),quickTargets:cfg.quickTargets,publicMode:cfg.publicMode};
 }
-function framePolicy(env:Env){
-  const csp=pageCSP(),raw=env.DASHBOARD_ORIGIN;
-  if(raw===undefined||raw==='')return csp;
-  try{
-    if(typeof raw!=='string'||raw.length>320||!/^https:\/\/(?:[A-Za-z0-9.-]+|\[[A-Fa-f0-9:]+\])(?::[0-9]{1,5})?$/.test(raw))throw 0;
-    const origin=new URL(raw).origin;
-    return csp.replace("frame-ancestors 'self'","frame-ancestors 'self' "+origin);
-  }catch{throw new SecurityError(503,'DASHBOARD_ORIGIN 必须为单个 HTTPS origin，不含路径。');}
-}
 async function onRoute(req:Request,env:Env,_ctx:unknown):Promise<Response>{
   try{
     const url=new URL(req.url),api=url.searchParams.get('api'),method=req.method.toUpperCase();
     if(!api){
-      if(method!=='GET'&&method!=='HEAD')return json({error:'仅支持 GET / HEAD。'},405,{allow:'GET, HEAD'});
-      return new Response(method==='HEAD'?null:renderPage(),{headers:{...common,'content-security-policy':framePolicy(env),'content-type':'text/html; charset=utf-8'}});
+      if(method!=='GET'&&method!=='HEAD')return json({error:'仅支持 GET / HEAD。'},405);
+      return new Response(method==='HEAD'?null:renderPage(),{headers:{...common,'content-type':'text/html; charset=utf-8'}});
     }
-    if(api!=='bootstrap'&&api!=='run'&&api!=='login')return json({error:'接口不存在。'},404);
+    if(api!=='bootstrap'&&api!=='run')return json({error:'接口不存在。'},404);
     const expected=api==='bootstrap'?'GET':'POST';
-    if(method!==expected)return json({error:'请求方式错误。'},405,{allow:expected});
+    if(method!==expected)return json({error:'请求方式错误。'},405);
     limits.charge(clientKey(req));assertAccess(req,env);
-    if(api==='login')return json({ok:true},200,{'set-cookie':issueAccessCookie(req,env)});
     if(api==='bootstrap')return json(await bootstrap(env));
     const input=await body(req);
     if(input.mode==='carriers')limits.charge(clientKey(req),Date.now(),5);
     return json({result:await diagnose(input,env,new NodeGet(env),limits)});
-  }catch(e){const {error,status}=publicError(e);return json({error},status,status===429?{'retry-after':'60'}:{});}
+  }catch(e){const {error,status}=publicError(e);return json({error},status);}
 }
 // onCall has no trustworthy socket peer. It shares one quota bucket; no caller-supplied
 // IP, credentials from params.env, task IDs, command arguments, or RPC method names.
