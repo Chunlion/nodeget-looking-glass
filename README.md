@@ -26,7 +26,7 @@ npm ci --ignore-scripts
 npm run check
 ```
 
-输出 `dist/worker.js`。按 [NodeGet Worker 代码规范](https://nodeget.com/guide/js-worker/coding-guide)，使用 esbuild 输出不压缩的 ES2022 ESM 单文件，内嵌 HTML、CSS、JS；无需运行时 import。`check` 包括 TypeScript、单元 / 集成测试和真实 QuickJS WASM 模块加载检查。
+输出 `dist/worker.js`。按 [NodeGet Worker 代码规范](https://nodeget.com/guide/js-worker/coding-guide)，使用 esbuild 输出不压缩的 ES2022 ESM 单文件，内嵌 HTML、CSS、JS；无需运行时 import。会话签名使用锁定版本的 MIT 许可 @noble/hashes（许可证保留于 Worker 文件中）。`check` 包括 TypeScript、单元 / 集成测试和真实 QuickJS WASM 模块加载检查。
 
 ## 部署到 NodeGet
 
@@ -59,7 +59,7 @@ handle @lookingGlass {
 }
 ```
 
-若启用 Caddy access log，上述 `log_skip` 避免记录诊断请求中的自定义口令头；其他代理同样需删除或脱敏 `X-LG-Passcode`，不得记录请求头或启用泄露凭证的调试日志。
+若启用 Caddy access log，上述 `log_skip` 避免记录诊断请求中的口令及会话凭证；其他代理同样需删除或脱敏 `X-LG-Passcode`、`X-LG-Session`，不得记录请求头或启用泄露凭证的调试日志。
 
 同源 Dashboard 可直接嵌入；不同源时，在上面的 `frame-ancestors` 中追加实际 Dashboard origin（例如 `https://dashboard.example`），不要使用通配来源。NodeGet 0.6.0 不会转发 Worker 的 CSP 响应头，面板已内置 hash CSP meta；禁止其他站点嵌入必须由反向代理配置，meta 无法限制 frame ancestors。
 
@@ -70,11 +70,19 @@ handle @lookingGlass {
 | `NODEGET_TOKEN` | 必填，专用 Token；仅 Worker 内部使用 |
 | `NODEGET_AGENT_UUIDS` | 强烈建议配置，获授权的 UUID，以逗号分隔或 JSON 数组字符串。多个 UUID 需分别匹配 Token scopes；省略时自动发现需额外全局 `monitoring_uuid: list` 权限，仍建议按探针授权 |
 | `ONLINE_WINDOW_MS` | `90000`，按最近动态上报估计在线；任务通道实际连接由 NodeGet 判定 |
-| `ACCESS_PASSCODE` | 不设置时为公开模式，仅支持管理员预设目标与端口；设置后每次 API 请求通过 `X-LG-Passcode` 认证（口令仅保存在当前页面内存，不使用 Cookie），可诊断严格校验的单个公网目标。通过 HTTPS 使用强随机口令 |
+| `ACCESS_PASSCODE` | 不设置时为公开模式，仅支持管理员预设目标与端口；设置后要求认证，可诊断严格校验的单个公网目标。通过 HTTPS 使用强随机口令 |
+| `SESSION_TTL_DAYS` | 记住登录的有效期，默认 `7` 天，可设置 `1`–`30` 天（固定期限，刷新不延长）。不记住时会话仅保存在当前页面，最多 8 小时 |
+| `SESSION_SECRET` | 可选独立签名密钥，使用 `openssl rand -hex 32` 生成。默认利用 NodeGet 原生高熵 Token 派生签名密钥；若使用用户名密码或非原生格式 Token，不设置此项则只能在当前页面使用口令 |
 | `QUICK_TARGETS` | JSON 字符串数组，格式 `[{"label":"Cloudflare","target":"1.1.1.1"}]`；默认 Cloudflare、OpenAI、Netflix、安徽联通、深圳联通、深圳移动 |
 | `CARRIER_TARGETS` | 同上格式；默认九个深圳/上海/北京三网参考地址，可按运营权和用途替换 |
 | `PUBLIC_TCP_PORTS` | `80,443`；公开 HTTP 也使用此端口限制，且只允许根路径 |
 | `ASN_ENRICHMENT` | 默认关闭；设为 `ripe`，允许 Worker 将少量缺 ASN 的公网跳点发送给 RIPEstat 补查询（每次路由最多 12 个公网 IP、6 个未知 ASN 查询）。未查询到的值保留未知 |
+
+### 记住登录
+
+页面加载时先验证会话，再展示认证状态。启用口令时，登录接口通过 `X-LG-Passcode` 验证一次并返回有固定过期时间的 HMAC-SHA256 签名会话，后续请求由 Worker 验证 `X-LG-Session`。勾选「记住登录」时只保存该会话及有效期到浏览器的 localStorage；原始口令、NodeGet Token 和签名密钥不会持久化到浏览器。不勾选、浏览器阻止本地存储或未配置有效签名密钥时，认证仅在当前页面有效。公开面板不需要登录。
+
+退出清除本机相应会话；此为无状态 bearer 凭证，若已被复制，仅在过期或管理员修改口令、NodeGet Token、签名密钥、Worker 名称或会话期限后整体失效。它不是 HttpOnly Cookie，同源脚本能够读取浏览器存储；记住登录仅在 HTTPS 页面有效；HTTP 页面只支持临时会话。共享设备不要勾选记住登录，建议用独立 HTTPS 域名并只允许可信 Dashboard 嵌入，不记录凭证头或登录响应体。
 
 预设仅用于低频、获授权的网络诊断，不代表这些 IP 的地域和服务持续不变，也不保证响应 ICMP。启用公开面板前请确认目标与节点均适合对外探测。默认地址及来源见 [参考目标](docs/targets.md)。
 
@@ -96,7 +104,7 @@ allow_task_type = ["ping", "tcp_ping", "dns", "execute"]
 - NodeGet 原生 `http_ping` 的 URL 接口无法固定连接地址，也无法禁止重定向。当前上游实现会跟随重定向，因此不用于安全降级；无 curl 时只展示 TCP 连通和握手延迟，不编造 HTTP 阶段。
 - 独立 DNS 查询耗时与 curl 的连接阶段分开；TTFB / curl 总耗时不含前置 DNS 查询，无法取得的值显示未知。原生 ping 返回单个 RTT，丢包率由多个独立任务的明确探测结果计算；任务队列/服务故障不当作线路丢包。DNS 答案不同可能是 CDN、地域策略或 TTL 的正常差异，不能据此断定污染；ASN 不能单独证明精品线路。
 - 每个 Worker runtime 默认每个 TCP 对端每分钟 12 个请求额度（一次三网连测计 6），最多 4 个在途 Agent Task、全 runtime 每分钟最多 90 次任务下发、单次诊断最多 64 个 Task；超时未确认结束的任务保留至本次下发后 10 分钟（参考 Agent 外层任务超时），不会保证取消已经发出的任务。NodeGet 注入的 `NG-Connecting-IP` 是 TCP 对端，反向代理在本机时，该地址通常是 127.0.0.1，所有访客共用一个桶；不信任任意 XFF。runtime 清理、更新、重启和多主控不共享内存计数；公网生产部署应另加可信入口限流、请求超时与出站网络隔离，限制真实探针权限。
-- NodeGet 0.6.0 仅允许 Worker 的八种响应头：`content-type`、`content-length`、`cache-control`、`last-modified`、`etag` 和三种 `access-control-allow-*`（origin、methods、headers）；不转发 `Set-Cookie`、CSP、`X-Content-Type-Options` 或 `Retry-After`。Cookie 登录端点不再提供；CSP 的脚本和样式 hash 由构建写入 HTML meta。
+- NodeGet 0.6.0 仅允许 Worker 的八种响应头：`content-type`、`content-length`、`cache-control`、`last-modified`、`etag` 和三种 `access-control-allow-*`（origin、methods、headers）；不转发 `Set-Cookie`、CSP、`X-Content-Type-Options` 或 `Retry-After`。因此使用 JSON 响应签发的 Header 会话而非 Cookie；CSP 的脚本和样式 hash 由构建写入 HTML meta。
 - 不在 HTML、客户端 JS 或错误详情输出 NodeGet Token、Task Token 或 Agent 私有配置。只提供固定诊断 API，不提供通用 RPC/执行接口；保护模式下禁用 `onCall`（NodeGet 可能记录 RPC 参数，避免将口令存入日志），公开模式可用 `onCall({action:"bootstrap"}, env, ctx)` 或 `onCall({action:"run",input:{node,mode,target}}, env, ctx)`，限制和 HTTP 入口相同。第三方 ASN 补全默认关闭。
 
 ## 浏览器冒烟测试

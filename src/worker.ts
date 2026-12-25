@@ -1,6 +1,6 @@
 import {NodeGet} from './nodeget';
 import {diagnose,config,publicError,type Env} from './diagnostics';
-import {assertAccess,clientKey,Limits,SecurityError} from './security';
+import {assertAccess,issueSession,clientKey,Limits,SecurityError} from './security';
 import {TargetError} from './validators';
 import {renderPage} from './ui';
 import {FAVICON_SVG} from './ui/favicon';
@@ -44,10 +44,16 @@ async function onRoute(req:Request,env:Env,_ctx:unknown):Promise<Response>{
       if(method!=='GET'&&method!=='HEAD')return json({error:'仅支持 GET / HEAD。'},405);
       return new Response(method==='HEAD'?null:renderPage(),{headers:{...common,'content-type':'text/html; charset=utf-8'}});
     }
-    if(api!=='bootstrap'&&api!=='run')return json({error:'接口不存在。'},404);
+    if(api!=='bootstrap'&&api!=='run'&&api!=='login')return json({error:'接口不存在。'},404);
     const expected=api==='bootstrap'?'GET':'POST';
     if(method!==expected)return json({error:'请求方式错误。'},405);
-    limits.charge(clientKey(req));assertAccess(req,env);
+    limits.charge(clientKey(req));
+    if(api==='login'){
+      const input=await body(req);
+      if(Object.keys(input).length!==1||typeof input.remember!=='boolean')throw new TargetError('登录请求仅接受 remember 布尔值。');
+      return json(issueSession(req,env,_ctx,input.remember));
+    }
+    assertAccess(req,env,_ctx);
     if(api==='bootstrap')return json(await bootstrap(env));
     const input=await body(req);
     if(input.mode==='carriers')limits.charge(clientKey(req),Date.now(),5);

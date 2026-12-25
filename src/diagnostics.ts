@@ -2,7 +2,7 @@ import {NodeGet,NodeGetError} from './nodeget';
 import {Limits,SecurityError} from './security';
 import {normalizeHost,parseHostPort,parseHttpTarget,resolvePublic,isPublicIP,asDomain,RESOLVERS,TargetError} from './validators';
 import {parseCurl,summarizePing,parseNativePing,parseNativeTcp,parseDig,parseNativeDns,compareDns,parseNexttrace,parseMtr,parseTraceroute,asnBadge,normalizeAsn,type TraceHop,type DnsSource} from './parsers';
-export type Env = {NODEGET_TOKEN?:string;NODEGET_AGENT_UUIDS?:string;ONLINE_WINDOW_MS?:string;ACCESS_PASSCODE?:string;QUICK_TARGETS?:string;CARRIER_TARGETS?:string;PUBLIC_TCP_PORTS?:string;ASN_ENRICHMENT?:string};
+export type Env = {NODEGET_TOKEN?:string;NODEGET_AGENT_UUIDS?:string;ONLINE_WINDOW_MS?:string;ACCESS_PASSCODE?:string;SESSION_SECRET?:string;SESSION_TTL_DAYS?:string;QUICK_TARGETS?:string;CARRIER_TARGETS?:string;PUBLIC_TCP_PORTS?:string;ASN_ENRICHMENT?:string};
 type Preset={label:string,target:string};
 const quick:Preset[]=[
   {label:'Cloudflare',target:'1.1.1.1'},{label:'OpenAI',target:'chatgpt.com'},{label:'Netflix',target:'www.netflix.com'},

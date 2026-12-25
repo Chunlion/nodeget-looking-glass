@@ -13,7 +13,7 @@ const base = 'https://lg.example/nodeget/worker-route/lg';
 const allowedHeaders = new Set(['content-type','content-length','cache-control','last-modified','etag','access-control-allow-origin','access-control-allow-methods','access-control-allow-headers']);
 const forwarded = (r:Response) => new Headers([...r.headers].filter(([name])=>allowedHeaders.has(name.toLowerCase())));
 const ctx = { workerName: 'lg', runType: 'onRoute', inlineCaller: null };
-const env = { NODEGET_TOKEN: 'unit-test-key:unit-test-only-6c8', ACCESS_PASSCODE: 'fixture-only-4ke' };
+const env = { NODEGET_TOKEN: 'unit-test-key:unit-test-only-6c8', ACCESS_PASSCODE: 'fixture-only-4ke', SESSION_SECRET:'ab'.repeat(32) };
 const secretFree = (text: string) => {
   for (const secret of Object.values(env)) assert(!text.includes(secret), 'Credential leaked in response');
 };
@@ -155,26 +155,139 @@ test('RPC refuses passcode-protected work and never exposes a generic command di
   secretFree(JSON.stringify([noPass,unknown]));
 });
 
-test('legacy iframe routes keep auth after header filtering; no obsolete login endpoint or Set-Cookie',async()=>{
-  const legacy=base.replace('/nodeget/','/')+'/index.html';
+type Session = {sessionToken:string,expiresAt:number};
+type WorkerModule = typeof worker;
+function authReq(endpoint:string,peer:string,headers:Record<string,string>={},data?:unknown,route=base){
+  return new Request(route+(route.includes('?')?'&':'?')+'api='+endpoint,{
+    method:data===undefined?'GET':'POST',
+    headers:{'NG-Connecting-IP':peer,...headers,...(data===undefined?{}:{'content-type':'application/json'})},
+    body:data===undefined?undefined:JSON.stringify(data)
+  });
+}
+async function remember(app:WorkerModule,peer:string,scope:Record<string,string>=env,keep=true,route=base){
+  const login=await app.onRoute(authReq('login',peer,{'X-LG-Passcode':scope.ACCESS_PASSCODE},{remember:keep},route),scope,ctx);
+  assert.equal(login.status,200);assert.equal(login.headers.get('set-cookie'),null);
+  assert.equal(forwarded(login).get('cache-control'),'no-store');
+  const raw=await login.text();secretFree(raw);
+  const payload:Session=JSON.parse(raw);
+  assert.equal(typeof payload.sessionToken,'string');assert.ok(payload.sessionToken.length>32);
+  assert.equal(typeof payload.expiresAt,'number');return payload;
+}
+const authHeader=(sessionToken:string)=>({'X-LG-Session':sessionToken});
+test('legacy iframe login issues opaque header credential; both route aliases survive NodeGet header filtering',async()=>{
+  const legacy=base.replace('/nodeget/','/')+'/index.html', peer='192.0.2.41';
   let calls=0;
   Object.defineProperty(globalThis,'nodeget',{ configurable:true,value:()=>{calls++;return {result:[]};} });
   try{
-    const without=await worker.onRoute(new Request(legacy+'?api=bootstrap',{headers:{cookie:'lg_session='+env.ACCESS_PASSCODE}}),env,ctx);
+    const without=await worker.onRoute(authReq('bootstrap',peer,{cookie:'lg_session='+env.ACCESS_PASSCODE},undefined,legacy),env,ctx);
     assert.equal(without.status,401);assert.equal(calls,0);
-    const login=await worker.onRoute(new Request(legacy+'?api=login',{method:'POST',headers:{'X-LG-Passcode':env.ACCESS_PASSCODE}}),env,ctx);
-    assert.equal(login.status,404);assert.equal(login.headers.get('set-cookie'),null);assert.equal(calls,0);
-    const protectedResponse=await worker.onRoute(new Request(legacy+'?api=bootstrap',{headers:{'X-LG-Passcode':env.ACCESS_PASSCODE}}),env,ctx);
-    assert.equal(protectedResponse.status,200);assert.equal(calls,1);
-    assert.equal(forwarded(protectedResponse).get('cache-control'),'no-store');
-    assert.equal(forwarded(protectedResponse).get('set-cookie'),null);
-    secretFree(await protectedResponse.text());
+    const wrong=await worker.onRoute(authReq('login',peer,{'X-LG-Passcode':'wrong-passcode'},{remember:true},legacy),env,ctx);
+    assert.equal(wrong.status,401);secretFree(await wrong.text());assert.equal(calls,0);
+    const credential=await remember(worker,peer,env,true,legacy);
+    assert.equal(calls,0,'login must not require enumerating NodeGet agents');
+    for(const route of [legacy,base+'/']){
+      const r=await worker.onRoute(authReq('bootstrap',peer,authHeader(credential.sessionToken),undefined,route),env,ctx);
+      assert.equal(r.status,200);assert.equal(forwarded(r).get('cache-control'),'no-store');
+      assert.equal(forwarded(r).get('set-cookie'),null);
+      const text=await r.text();secretFree(text);assert.ok(!text.includes(credential.sessionToken));
+      assert.equal(JSON.parse(text).publicMode,false);
+    }
+    assert.equal(calls,2);
+  }finally{Reflect.deleteProperty(globalThis,'nodeget');}
+});
+
+test('remembered session works in a fresh Worker runtime and expires exactly at its deadline',async(t)=>{
+  let now=Date.now();
+  t.mock.method(Date,'now',()=>now);
+  Object.defineProperty(globalThis,'nodeget',{ configurable:true,value:()=>({result:[]}) });
+  try{
+    const keep=await remember(worker,'192.0.2.42'), transient=await remember(worker,'192.0.2.42',env,false);
+    assert.equal(keep.expiresAt-now,7*86400_000);
+    assert.equal(transient.expiresAt-now,8*3600_000);
+    // Load the bundled entry under a fresh module URL to mimic module-state loss after
+    // NodeGet evicts the QuickJS runtime or the operator restarts the server.
+    const reloaded=(await import(artifact.href+'?runtime=fixture-restarted')).default as WorkerModule;
+    const load=(s:Session)=>reloaded.onRoute(authReq('bootstrap','192.0.2.42',authHeader(s.sessionToken)),env,ctx);
+    now=transient.expiresAt-1;
+    assert.equal((await load(keep)).status,200);
+    assert.equal((await load(transient)).status,200);
+    now=transient.expiresAt;
+    assert.equal((await load(transient)).status,401);
+    now=keep.expiresAt;
+    assert.equal((await load(keep)).status,401);
+  }finally{Reflect.deleteProperty(globalThis,'nodeget');}
+});
+
+test('session signing binds current config and Worker identity; forged, URL and cookie credentials fail closed',async()=>{
+  const peer='192.0.2.43', credential=await remember(worker,peer);
+  let calls=0;
+  Object.defineProperty(globalThis,'nodeget',{ configurable:true,value:()=>{calls++;return {result:[]};} });
+  try{
+    const load=(headers:Record<string,string>,scope:Record<string,string>=env,context=ctx,route=base)=>worker.onRoute(authReq('bootstrap',peer,headers,undefined,route),scope,context);
+    const token=credential.sessionToken, at=Math.floor(token.length*0.75);
+    const tampered=token.slice(0,at)+(token[at]==='a'?'b':'a')+token.slice(at+1);
+    const attempts=[
+      load(authHeader(tampered)),
+      load(authHeader(token),{...env,ACCESS_PASSCODE:'new-fixture-passcode'}),
+      load(authHeader(token),{...env,NODEGET_TOKEN:'fixture-token-rotated'}),
+      load(authHeader(token),{...env,SESSION_SECRET:'cd'.repeat(32)}),
+      load(authHeader(token),{...env,SESSION_TTL_DAYS:'8'}),
+      load(authHeader(token),env,{...ctx,workerName:'another-worker'}),
+      load({cookie:'lg_session='+token}),
+      load({Authorization:'Bearer '+token}),
+      load({},env,ctx,base+'?sessionToken='+encodeURIComponent(token))
+    ];
+    for(const response of await Promise.all(attempts)){
+      assert.equal(response.status,401);const text=await response.text();secretFree(text);assert.ok(!text.includes(token));
+    }
+    assert.equal(calls,0,'invalid credentials must not touch the NodeGet API');
+    assert.equal((await load(authHeader(token))).status,200);
+    assert.equal(calls,1);
+  }finally{Reflect.deleteProperty(globalThis,'nodeget');}
+});
+
+test('login retries are rate-limited without upstream traffic; valid public panel needs no session',async(t)=>{
+  let now=Date.now(),calls=0;
+  t.mock.method(Date,'now',()=>now);
+  Object.defineProperty(globalThis,'nodeget',{ configurable:true,value:()=>{calls++;return {result:[]};} });
+  try{
+    const peer='192.0.2.44';
+    const login=(code:string,scope:Record<string,string>=env,p=peer)=>
+      worker.onRoute(authReq('login',p,{'X-LG-Passcode':code},{remember:true}),scope,ctx);
+    for(let i=0;i<12;i++) assert.equal((await login('wrong')).status,401);
+    const limited=await login(env.ACCESS_PASSCODE);assert.equal(limited.status,429);
+    secretFree(await limited.text());assert.equal(calls,0);
+    now+=60_001;
+    assert.equal((await login(env.ACCESS_PASSCODE)).status,200);
+    assert.equal(calls,0);
+    const pub={NODEGET_TOKEN:env.NODEGET_TOKEN};
+    assert.equal((await login(env.ACCESS_PASSCODE,pub,'192.0.2.45')).status,409);
+    for(const headers of [{},{'X-LG-Session':'stale-from-before-public-mode'}] as Record<string,string>[]){
+      const r=await worker.onRoute(authReq('bootstrap','192.0.2.45',headers),pub,ctx);
+      assert.equal(r.status,200);const text=await r.text();secretFree(text);assert.equal(JSON.parse(text).publicMode,true);
+    }
+    assert.equal(calls,2);
+  }finally{Reflect.deleteProperty(globalThis,'nodeget');}
+});
+
+test('temporary NodeGet bootstrap failures do not invalidate a previously issued session',async()=>{
+  const peer='192.0.2.46', credential=await remember(worker,peer);
+  let outage=true;
+  Object.defineProperty(globalThis,'nodeget',{ configurable:true,value:()=>{
+    if(outage)throw Error('fixture upstream '+env.NODEGET_TOKEN);
+    return {result:[]};
+  }});
+  try{
+    const load=()=>worker.onRoute(authReq('bootstrap',peer,authHeader(credential.sessionToken)),env,ctx);
+    const fail=await load();assert.equal(fail.status,502);secretFree(await fail.text());
+    outage=false;assert.equal((await load()).status,200);
   }finally{Reflect.deleteProperty(globalThis,'nodeget');}
 });
 
 test('built legacy trace: completed usage JSON failure falls back; denied or timed-out tool never does',async()=>{
   const agent='c60f7a16-7b6c-4aae-9195-1bbef161da24';
   const scope={...env,NODEGET_AGENT_UUIDS:agent};
+  const session=await remember(worker,'192.0.2.34',scope,true,base.replace('/nodeget/','/')+'/index.html');
   let nextMode='usage',cmd='',id=0;const created:string[]=[];
   Object.defineProperty(globalThis,'nodeget',{configurable:true,value:(method:string,p:Record<string,unknown>)=>{
     if(method==='agent_dynamic_data_multi_last_query')return {result:[{uuid:agent,timestamp:Date.now()}]};
@@ -191,7 +304,7 @@ test('built legacy trace: completed usage JSON failure falls back; denied or tim
   }});
   try{
     async function run(){return worker.onRoute(new Request(base.replace('/nodeget/','/')+'/index.html?api=run',{
-      method:'POST',headers:{'X-LG-Passcode':env.ACCESS_PASSCODE,'content-type':'application/json','NG-Connecting-IP':'192.0.2.34'},
+      method:'POST',headers:{...authHeader(session.sessionToken),'content-type':'application/json','NG-Connecting-IP':'192.0.2.34'},
       body:JSON.stringify({node:agent,mode:'trace',target:'1.1.1.1'})
     }),scope,ctx);}
     const ok=await run();assert.equal(ok.status,200);assert.equal((await ok.json()).result.source,'mtr');

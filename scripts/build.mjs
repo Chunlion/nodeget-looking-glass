@@ -44,7 +44,11 @@ const csp = ["default-src 'none'", 'script-src ' + digest(browserScript),
 assert.equal(html.split('<!--LG_CSP-->').length, 2);
 html = html.replace('<!--LG_CSP-->', '<meta http-equiv="Content-Security-Policy" content="' + csp + '">');
 
+// MIT requires preserving this notice even when the bundled Worker is distributed alone.
+const hashLicense = await read('node_modules/@noble/hashes/LICENSE');
+assert(!hashLicense.includes('*/'));
 const bundled = await build({
+  banner: { js: '/*! @noble/hashes 1.8.0\n' + hashLicense + '\n*/' },
   absWorkingDir: fileURLToPath(root), entryPoints: ['src/worker.ts'], outfile: 'dist/worker.js',
   bundle: true, minify: false, format: 'esm', platform: 'browser', target: 'es2022',
   charset: 'utf8', sourcemap: false, splitting: false, write: false, metafile: true, logLevel: 'silent',

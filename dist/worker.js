@@ -1,3 +1,27 @@
+/*! @noble/hashes 1.8.0
+The MIT License (MIT)
+
+Copyright (c) 2022 Paul Miller (https://paulmillr.com)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the “Software”), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED “AS IS”, WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+*/
+
 // src/validators.ts
 var TargetError = class extends Error {
   status = 400;
@@ -359,6 +383,403 @@ var NodeGet = class {
   }
 };
 
+// node_modules/@noble/hashes/esm/utils.js
+function isBytes(a) {
+  return a instanceof Uint8Array || ArrayBuffer.isView(a) && a.constructor.name === "Uint8Array";
+}
+function anumber(n) {
+  if (!Number.isSafeInteger(n) || n < 0)
+    throw new Error("positive integer expected, got " + n);
+}
+function abytes(b, ...lengths) {
+  if (!isBytes(b))
+    throw new Error("Uint8Array expected");
+  if (lengths.length > 0 && !lengths.includes(b.length))
+    throw new Error("Uint8Array expected of length " + lengths + ", got length=" + b.length);
+}
+function ahash(h) {
+  if (typeof h !== "function" || typeof h.create !== "function")
+    throw new Error("Hash should be wrapped by utils.createHasher");
+  anumber(h.outputLen);
+  anumber(h.blockLen);
+}
+function aexists(instance, checkFinished = true) {
+  if (instance.destroyed)
+    throw new Error("Hash instance has been destroyed");
+  if (checkFinished && instance.finished)
+    throw new Error("Hash#digest() has already been called");
+}
+function aoutput(out, instance) {
+  abytes(out);
+  const min = instance.outputLen;
+  if (out.length < min) {
+    throw new Error("digestInto() expects output buffer of length at least " + min);
+  }
+}
+function clean(...arrays) {
+  for (let i = 0; i < arrays.length; i++) {
+    arrays[i].fill(0);
+  }
+}
+function createView(arr) {
+  return new DataView(arr.buffer, arr.byteOffset, arr.byteLength);
+}
+function rotr(word, shift) {
+  return word << 32 - shift | word >>> shift;
+}
+function utf8ToBytes(str) {
+  if (typeof str !== "string")
+    throw new Error("string expected");
+  return new Uint8Array(new TextEncoder().encode(str));
+}
+function toBytes(data) {
+  if (typeof data === "string")
+    data = utf8ToBytes(data);
+  abytes(data);
+  return data;
+}
+var Hash = class {
+};
+function createHasher(hashCons) {
+  const hashC = (msg) => hashCons().update(toBytes(msg)).digest();
+  const tmp = hashCons();
+  hashC.outputLen = tmp.outputLen;
+  hashC.blockLen = tmp.blockLen;
+  hashC.create = () => hashCons();
+  return hashC;
+}
+
+// node_modules/@noble/hashes/esm/hmac.js
+var HMAC = class extends Hash {
+  constructor(hash, _key) {
+    super();
+    this.finished = false;
+    this.destroyed = false;
+    ahash(hash);
+    const key = toBytes(_key);
+    this.iHash = hash.create();
+    if (typeof this.iHash.update !== "function")
+      throw new Error("Expected instance of class which extends utils.Hash");
+    this.blockLen = this.iHash.blockLen;
+    this.outputLen = this.iHash.outputLen;
+    const blockLen = this.blockLen;
+    const pad = new Uint8Array(blockLen);
+    pad.set(key.length > blockLen ? hash.create().update(key).digest() : key);
+    for (let i = 0; i < pad.length; i++)
+      pad[i] ^= 54;
+    this.iHash.update(pad);
+    this.oHash = hash.create();
+    for (let i = 0; i < pad.length; i++)
+      pad[i] ^= 54 ^ 92;
+    this.oHash.update(pad);
+    clean(pad);
+  }
+  update(buf) {
+    aexists(this);
+    this.iHash.update(buf);
+    return this;
+  }
+  digestInto(out) {
+    aexists(this);
+    abytes(out, this.outputLen);
+    this.finished = true;
+    this.iHash.digestInto(out);
+    this.oHash.update(out);
+    this.oHash.digestInto(out);
+    this.destroy();
+  }
+  digest() {
+    const out = new Uint8Array(this.oHash.outputLen);
+    this.digestInto(out);
+    return out;
+  }
+  _cloneInto(to) {
+    to || (to = Object.create(Object.getPrototypeOf(this), {}));
+    const { oHash, iHash, finished, destroyed, blockLen, outputLen } = this;
+    to = to;
+    to.finished = finished;
+    to.destroyed = destroyed;
+    to.blockLen = blockLen;
+    to.outputLen = outputLen;
+    to.oHash = oHash._cloneInto(to.oHash);
+    to.iHash = iHash._cloneInto(to.iHash);
+    return to;
+  }
+  clone() {
+    return this._cloneInto();
+  }
+  destroy() {
+    this.destroyed = true;
+    this.oHash.destroy();
+    this.iHash.destroy();
+  }
+};
+var hmac = (hash, key, message) => new HMAC(hash, key).update(message).digest();
+hmac.create = (hash, key) => new HMAC(hash, key);
+
+// node_modules/@noble/hashes/esm/_md.js
+function setBigUint64(view, byteOffset, value, isLE) {
+  if (typeof view.setBigUint64 === "function")
+    return view.setBigUint64(byteOffset, value, isLE);
+  const _32n = BigInt(32);
+  const _u32_max = BigInt(4294967295);
+  const wh = Number(value >> _32n & _u32_max);
+  const wl = Number(value & _u32_max);
+  const h = isLE ? 4 : 0;
+  const l = isLE ? 0 : 4;
+  view.setUint32(byteOffset + h, wh, isLE);
+  view.setUint32(byteOffset + l, wl, isLE);
+}
+function Chi(a, b, c) {
+  return a & b ^ ~a & c;
+}
+function Maj(a, b, c) {
+  return a & b ^ a & c ^ b & c;
+}
+var HashMD = class extends Hash {
+  constructor(blockLen, outputLen, padOffset, isLE) {
+    super();
+    this.finished = false;
+    this.length = 0;
+    this.pos = 0;
+    this.destroyed = false;
+    this.blockLen = blockLen;
+    this.outputLen = outputLen;
+    this.padOffset = padOffset;
+    this.isLE = isLE;
+    this.buffer = new Uint8Array(blockLen);
+    this.view = createView(this.buffer);
+  }
+  update(data) {
+    aexists(this);
+    data = toBytes(data);
+    abytes(data);
+    const { view, buffer, blockLen } = this;
+    const len = data.length;
+    for (let pos = 0; pos < len; ) {
+      const take = Math.min(blockLen - this.pos, len - pos);
+      if (take === blockLen) {
+        const dataView = createView(data);
+        for (; blockLen <= len - pos; pos += blockLen)
+          this.process(dataView, pos);
+        continue;
+      }
+      buffer.set(data.subarray(pos, pos + take), this.pos);
+      this.pos += take;
+      pos += take;
+      if (this.pos === blockLen) {
+        this.process(view, 0);
+        this.pos = 0;
+      }
+    }
+    this.length += data.length;
+    this.roundClean();
+    return this;
+  }
+  digestInto(out) {
+    aexists(this);
+    aoutput(out, this);
+    this.finished = true;
+    const { buffer, view, blockLen, isLE } = this;
+    let { pos } = this;
+    buffer[pos++] = 128;
+    clean(this.buffer.subarray(pos));
+    if (this.padOffset > blockLen - pos) {
+      this.process(view, 0);
+      pos = 0;
+    }
+    for (let i = pos; i < blockLen; i++)
+      buffer[i] = 0;
+    setBigUint64(view, blockLen - 8, BigInt(this.length * 8), isLE);
+    this.process(view, 0);
+    const oview = createView(out);
+    const len = this.outputLen;
+    if (len % 4)
+      throw new Error("_sha2: outputLen should be aligned to 32bit");
+    const outLen = len / 4;
+    const state = this.get();
+    if (outLen > state.length)
+      throw new Error("_sha2: outputLen bigger than state");
+    for (let i = 0; i < outLen; i++)
+      oview.setUint32(4 * i, state[i], isLE);
+  }
+  digest() {
+    const { buffer, outputLen } = this;
+    this.digestInto(buffer);
+    const res = buffer.slice(0, outputLen);
+    this.destroy();
+    return res;
+  }
+  _cloneInto(to) {
+    to || (to = new this.constructor());
+    to.set(...this.get());
+    const { blockLen, buffer, length, finished, destroyed, pos } = this;
+    to.destroyed = destroyed;
+    to.finished = finished;
+    to.length = length;
+    to.pos = pos;
+    if (length % blockLen)
+      to.buffer.set(buffer);
+    return to;
+  }
+  clone() {
+    return this._cloneInto();
+  }
+};
+var SHA256_IV = /* @__PURE__ */ Uint32Array.from([
+  1779033703,
+  3144134277,
+  1013904242,
+  2773480762,
+  1359893119,
+  2600822924,
+  528734635,
+  1541459225
+]);
+
+// node_modules/@noble/hashes/esm/sha2.js
+var SHA256_K = /* @__PURE__ */ Uint32Array.from([
+  1116352408,
+  1899447441,
+  3049323471,
+  3921009573,
+  961987163,
+  1508970993,
+  2453635748,
+  2870763221,
+  3624381080,
+  310598401,
+  607225278,
+  1426881987,
+  1925078388,
+  2162078206,
+  2614888103,
+  3248222580,
+  3835390401,
+  4022224774,
+  264347078,
+  604807628,
+  770255983,
+  1249150122,
+  1555081692,
+  1996064986,
+  2554220882,
+  2821834349,
+  2952996808,
+  3210313671,
+  3336571891,
+  3584528711,
+  113926993,
+  338241895,
+  666307205,
+  773529912,
+  1294757372,
+  1396182291,
+  1695183700,
+  1986661051,
+  2177026350,
+  2456956037,
+  2730485921,
+  2820302411,
+  3259730800,
+  3345764771,
+  3516065817,
+  3600352804,
+  4094571909,
+  275423344,
+  430227734,
+  506948616,
+  659060556,
+  883997877,
+  958139571,
+  1322822218,
+  1537002063,
+  1747873779,
+  1955562222,
+  2024104815,
+  2227730452,
+  2361852424,
+  2428436474,
+  2756734187,
+  3204031479,
+  3329325298
+]);
+var SHA256_W = /* @__PURE__ */ new Uint32Array(64);
+var SHA256 = class extends HashMD {
+  constructor(outputLen = 32) {
+    super(64, outputLen, 8, false);
+    this.A = SHA256_IV[0] | 0;
+    this.B = SHA256_IV[1] | 0;
+    this.C = SHA256_IV[2] | 0;
+    this.D = SHA256_IV[3] | 0;
+    this.E = SHA256_IV[4] | 0;
+    this.F = SHA256_IV[5] | 0;
+    this.G = SHA256_IV[6] | 0;
+    this.H = SHA256_IV[7] | 0;
+  }
+  get() {
+    const { A, B, C, D, E, F, G, H } = this;
+    return [A, B, C, D, E, F, G, H];
+  }
+  // prettier-ignore
+  set(A, B, C, D, E, F, G, H) {
+    this.A = A | 0;
+    this.B = B | 0;
+    this.C = C | 0;
+    this.D = D | 0;
+    this.E = E | 0;
+    this.F = F | 0;
+    this.G = G | 0;
+    this.H = H | 0;
+  }
+  process(view, offset) {
+    for (let i = 0; i < 16; i++, offset += 4)
+      SHA256_W[i] = view.getUint32(offset, false);
+    for (let i = 16; i < 64; i++) {
+      const W15 = SHA256_W[i - 15];
+      const W2 = SHA256_W[i - 2];
+      const s0 = rotr(W15, 7) ^ rotr(W15, 18) ^ W15 >>> 3;
+      const s1 = rotr(W2, 17) ^ rotr(W2, 19) ^ W2 >>> 10;
+      SHA256_W[i] = s1 + SHA256_W[i - 7] + s0 + SHA256_W[i - 16] | 0;
+    }
+    let { A, B, C, D, E, F, G, H } = this;
+    for (let i = 0; i < 64; i++) {
+      const sigma1 = rotr(E, 6) ^ rotr(E, 11) ^ rotr(E, 25);
+      const T1 = H + sigma1 + Chi(E, F, G) + SHA256_K[i] + SHA256_W[i] | 0;
+      const sigma0 = rotr(A, 2) ^ rotr(A, 13) ^ rotr(A, 22);
+      const T2 = sigma0 + Maj(A, B, C) | 0;
+      H = G;
+      G = F;
+      F = E;
+      E = D + T1 | 0;
+      D = C;
+      C = B;
+      B = A;
+      A = T1 + T2 | 0;
+    }
+    A = A + this.A | 0;
+    B = B + this.B | 0;
+    C = C + this.C | 0;
+    D = D + this.D | 0;
+    E = E + this.E | 0;
+    F = F + this.F | 0;
+    G = G + this.G | 0;
+    H = H + this.H | 0;
+    this.set(A, B, C, D, E, F, G, H);
+  }
+  roundClean() {
+    clean(SHA256_W);
+  }
+  destroy() {
+    this.set(0, 0, 0, 0, 0, 0, 0, 0);
+    clean(this.buffer);
+  }
+};
+var sha256 = /* @__PURE__ */ createHasher(() => new SHA256());
+
+// node_modules/@noble/hashes/esm/sha256.js
+var sha2562 = sha256;
+
 // src/security.ts
 var SecurityError = class extends Error {
   status;
@@ -383,11 +804,67 @@ var deny = () => new SecurityError(401, "请先输入访问口令。");
 function clientKey(request) {
   return canonicalPeer(request.headers.get("NG-Connecting-IP") ?? "") ?? "shared";
 }
-function assertAccess(request, env) {
+var NATIVE_TOKEN = /^[A-Za-z0-9]{16}:[A-Za-z0-9]{32}$/;
+var HEX256 = /^[0-9a-f]{64}$/i;
+var LONG_TTL = 864e5;
+var SHORT_TTL = 288e5;
+function sessionPolicy(env) {
+  const ttl = env.SESSION_TTL_DAYS === void 0 ? "7" : env.SESSION_TTL_DAYS;
+  if (typeof ttl !== "string" || !/^(?:[1-9]|[12][0-9]|30)$/.test(ttl) || String(Number(ttl)) !== ttl) throw new SecurityError(503, "SESSION_TTL_DAYS 必须为 1–30 天的整数。");
+  const explicit = env.SESSION_SECRET;
+  if (explicit !== void 0 && (typeof explicit !== "string" || explicit.length !== 64 || !HEX256.test(explicit))) throw new SecurityError(503, "SESSION_SECRET 必须为随机 32 字节的 64 位十六进制字符串。");
+  return { ttl: Number(ttl) * LONG_TTL, explicit };
+}
+function sessionKey(env, secret, ctx) {
+  const { ttl, explicit } = sessionPolicy(env);
+  const apiToken = env.NODEGET_TOKEN;
+  if (typeof apiToken !== "string" || !apiToken || apiToken.length > 4096) throw new SecurityError(503, "Worker 的 NODEGET_TOKEN 配置无效。");
+  if (explicit === void 0 && (apiToken.length !== 49 || !NATIVE_TOKEN.test(apiToken))) return null;
+  const name = ctx && typeof ctx === "object" ? ctx.workerName : null;
+  if (typeof name !== "string" || !name.trim() || name.length > 256 || /[\x00-\x1f\x7f]/.test(name)) throw new SecurityError(503, "无法建立此 Worker 的登录会话。");
+  const key = hmac(sha2562, explicit === void 0 ? apiToken : explicit.toLowerCase(), JSON.stringify([
+    "nodeget-looking-glass/session-key/v1",
+    name,
+    explicit === void 0 ? null : apiToken,
+    secret,
+    ttl
+  ]));
+  return { key, ttl };
+}
+function signature(key, payload) {
+  return Array.from(hmac(sha2562, key, "nodeget-looking-glass/auth/v1:" + payload), (n) => n.toString(16).padStart(2, "0")).join("");
+}
+function issueSession(request, env, ctx, remember, now = Date.now()) {
+  const secret = passcode(env);
+  if (!secret) throw new SecurityError(409, "公开模式无需登录。");
+  const header = request.headers.get("x-lg-passcode");
+  if (header === null || !equalCode(header, secret)) throw deny();
+  const signing = sessionKey(env, secret, ctx);
+  if (!signing) return { sessionToken: null, expiresAt: null };
+  const expiresAt = now + (remember ? signing.ttl : SHORT_TTL);
+  const payload = "v1." + now + "." + expiresAt;
+  return { sessionToken: payload + "." + signature(signing.key, payload), expiresAt };
+}
+function verifySession(token, env, secret, ctx, now) {
+  if (token.length > 113) return false;
+  const match = /^v1\.([1-9][0-9]{0,15})\.([1-9][0-9]{0,15})\.([0-9a-f]{64})$/.exec(token);
+  if (!match) return false;
+  const signing = sessionKey(env, secret, ctx);
+  if (!signing) return false;
+  const issued = Number(match[1]), expires = Number(match[2]), duration = expires - issued;
+  if (!Number.isSafeInteger(issued) || !Number.isSafeInteger(expires) || issued > now || expires <= now || duration !== SHORT_TTL && duration !== signing.ttl) return false;
+  return equalCode(match[3], signature(signing.key, "v1." + match[1] + "." + match[2]));
+}
+function assertAccess(request, env, ctx, now = Date.now()) {
   const secret = passcode(env);
   if (!secret) return;
   const header = request.headers.get("x-lg-passcode");
-  if (header === null || !equalCode(header, secret)) throw deny();
+  if (header !== null) {
+    if (!equalCode(header, secret)) throw deny();
+    return;
+  }
+  const token = request.headers.get("x-lg-session");
+  if (token === null || !verifySession(token, env, secret, ctx, now)) throw deny();
 }
 var DEFAULTS = { perMinute: 12, maxConcurrent: 4, leaseMs: 9e4, maxPeers: 2048 };
 function within(n, f, cap) {
@@ -1037,7 +1514,7 @@ var renderPage = () => `<!doctype html>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="color-scheme" content="light dark">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-lRcoKiSsQNtWAco6LKyYGuEOhGEhufKXZuejit0YHo0='; style-src 'sha256-RtNHeE+kK31G3ihRK/vYueSg85O16PvfDBx6CPc2itk=' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-lVWJ71SJ5kvx4fpv7kVRBiige64ksptglabbNifKtGI='; style-src 'sha256-3Y/BgUWNd3V+iByNIKTIhcYRB326tH7jhLEi8RljvQs=' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'">
   <meta name="referrer" content="no-referrer">
   <title>Looking Glass · NodeGet</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2032%2032%22%3E%3Crect%20x%3D%221.5%22%20y%3D%221.5%22%20width%3D%2229%22%20height%3D%2229%22%20rx%3D%227%22%20fill%3D%22%2309090b%22%20stroke%3D%22%2327272a%22%2F%3E%3Cpath%20d%3D%22M7%2017.5h4.2l2.6-6.4%203.6%2012.2%202.8-7.4H25%22%20fill%3D%22none%22%20stroke%3D%22%23fafafa%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%2F%3E%3C%2Fsvg%3E">
@@ -1048,7 +1525,7 @@ var renderPage = () => `<!doctype html>
 @media (prefers-color-scheme:dark){:root:not([data-theme]){color-scheme:dark;--bg:#09090b;--card:#0f0f12;--field:#111114;--inset:#09090b;--border:rgba(255,255,255,.08);--hair:rgba(255,255,255,.08);--ink:#fafafa;--muted:#a1a1aa;--sub:#71717a;--btn:#fafafa;--btn-ink:#09090b;--btn-hover:#e4e4e7;--tab:transparent;--tab-on:#27272a;--tab-on-ink:#fafafa;--ok:#4ade80;--ok-bg:rgba(74,222,128,.08);--warn:#fbbf24;--warn-bg:rgba(251,191,36,.08);--bad:#fb7185;--bad-bg:rgba(251,113,133,.1);--fast:#4ade80;--medium:#fbbf24;--slow:#fb923c;--timeout:#71717a;--bar:#27272a}}
 :root[data-theme=light]{color-scheme:light;--bg:#fafafa;--card:#fff;--field:#f4f4f5;--inset:#f4f4f5;--border:#e4e4e7;--hair:#e4e4e7;--ink:#09090b;--muted:#71717a;--sub:#a1a1aa;--btn:#09090b;--btn-ink:#fff;--btn-hover:#27272a;--tab:#f4f4f5;--tab-on:#18181b;--tab-on-ink:#fafafa;--ok:#16a34a;--ok-bg:#f0fdf4;--warn:#b45309;--warn-bg:#fffbeb;--bad:#be123c;--bad-bg:#fff1f2;--fast:#15803d;--medium:#b45309;--slow:#c2410c;--timeout:#a1a1aa;--bar:#e4e4e7}
 :root[data-theme=dark]{color-scheme:dark;--bg:#09090b;--card:#0f0f12;--field:#111114;--inset:#09090b;--border:rgba(255,255,255,.08);--hair:rgba(255,255,255,.08);--ink:#fafafa;--muted:#a1a1aa;--sub:#71717a;--btn:#fafafa;--btn-ink:#09090b;--btn-hover:#e4e4e7;--tab:transparent;--tab-on:#27272a;--tab-on-ink:#fafafa;--ok:#4ade80;--ok-bg:rgba(74,222,128,.08);--warn:#fbbf24;--warn-bg:rgba(251,191,36,.08);--bad:#fb7185;--bad-bg:rgba(251,113,133,.1);--fast:#4ade80;--medium:#fbbf24;--slow:#fb923c;--timeout:#71717a;--bar:#27272a}
-*{box-sizing:border-box}html,body{margin:0;min-height:100%;-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale;text-rendering:optimizeLegibility}body{color:var(--ink);background:var(--bg);font:13.5px/1.5 var(--sans);font-variant-numeric:tabular-nums}[hidden]{display:none!important}.shell{width:min(1080px,calc(100% - 40px));margin-inline:auto}.mast{position:sticky;top:0;z-index:5;border-bottom:1px solid var(--border);background:color-mix(in srgb,var(--bg) 92%,transparent);backdrop-filter:blur(10px)}.mastrow,.brand,.mast-tools,.copybar,.foot,.tabs,.inputrow,.presets,.access-row,.result-tools,.carrier-head,.preset{display:flex;align-items:center}.mastrow,.foot,.resulthead,.carrier-head,.console-top{justify-content:space-between}.mastrow{min-height:52px;gap:12px}.brand{gap:8px;min-width:0}.brand-text{display:flex;flex-direction:column;line-height:1.15}.brand-kicker{font:600 10px/1.2 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--sub)}.brand b{font-size:13.5px;letter-spacing:-.02em;font-weight:600}.logo rect{fill:transparent;stroke:var(--ink)}.logo path{fill:none;stroke:var(--ink);stroke-width:2;stroke-linecap:round;stroke-linejoin:round}.mast-tools{gap:8px;flex-shrink:0}.iconbtn{width:32px;height:32px;padding:0;border:1px solid var(--border);border-radius:8px;background:var(--card);color:var(--muted);display:grid;place-items:center}.iconbtn svg,.lockmark svg{fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}.icon-moon{display:none}:root[data-theme=dark] .icon-sun{display:none}:root[data-theme=dark] .icon-moon{display:block}@media (prefers-color-scheme:dark){:root:not([data-theme]) .icon-sun{display:none}:root:not([data-theme]) .icon-moon{display:block}}:root[data-theme=light] .icon-sun{display:block}:root[data-theme=light] .icon-moon{display:none}.console,.results{margin-top:16px}.console-top{display:flex;gap:16px;align-items:flex-end;margin-bottom:14px}h1,h2,p{margin:0}h1{font-size:18px;line-height:1.3;letter-spacing:-.03em;font-weight:600;overflow-wrap:anywhere}h2{font-size:14px;line-height:1.35;letter-spacing:-.02em;font-weight:600}.intro,.muted,.access p,.note,.result-sub{color:var(--muted);font-size:12px}.intro{margin-top:4px}.nodebox{min-width:180px}.nodebox label,.targetbox label,#copyFallback label{display:block;margin-bottom:5px;font-size:11px;color:var(--muted)}.live-dot{display:inline-block;width:6px;height:6px;margin:0 6px 1px 0;border-radius:50%;background:var(--ok)}input,select,button,textarea{font:inherit;color:var(--ink)}input,select,textarea{width:100%;background:var(--inset);border:1px solid var(--hair);border-radius:8px;padding:8px 10px}select{padding-right:26px}button{cursor:pointer}button:disabled,select:disabled{opacity:.45;cursor:default}:focus-visible{outline:2px solid var(--ink);outline-offset:2px}.tabs-wrap{position:relative;margin:0 0 12px}.tabs{gap:2px;overflow-x:auto;padding:2px 10px;scrollbar-width:none;-webkit-mask-image:linear-gradient(90deg,transparent,#000 14px,#000 calc(100% - 14px),transparent);mask-image:linear-gradient(90deg,transparent,#000 14px,#000 calc(100% - 14px),transparent)}.tabs::-webkit-scrollbar{display:none}.tab{flex:0 0 auto;white-space:nowrap;border:0;background:var(--tab);color:var(--muted);padding:6px 10px;border-radius:8px;font-size:12.5px;font-weight:500}.tab[aria-selected=true]{background:var(--tab-on);color:var(--tab-on-ink)}.tab:hover{color:var(--ink)}.tab[aria-selected=true]:hover{color:var(--tab-on-ink)}.card{border:1px solid var(--border);border-radius:12px;background:var(--card);padding:16px 18px}.muted{margin:0 0 10px}.scope{font-size:11px;color:var(--muted);border:1px solid var(--border);border-radius:999px;padding:3px 8px;background:var(--card);white-space:nowrap}.inputrow{gap:8px;align-items:center}.targetbox{flex:1;min-width:0}.targetbox input{font:13px/1.4 var(--mono);min-height:38px;background:var(--inset)}.primary,.secondary,.linkbtn{display:inline-flex;align-items:center;justify-content:center;gap:6px;font-weight:600;border-radius:8px;padding:8px 12px;white-space:nowrap}.primary{background:var(--btn);color:var(--btn-ink);border:1px solid transparent}.primary:not(:disabled):hover{background:var(--btn-hover)}.play{fill:currentColor;flex:0 0 auto}.secondary,.linkbtn{border:1px solid var(--hair);background:transparent;color:var(--ink)}.secondary:hover,.linkbtn:hover,.preset:hover{border-color:var(--muted)}.start,.inputrow .secondary{min-height:38px}.presets{flex-wrap:wrap;gap:6px;margin-top:10px}.presets:empty{display:none}.preset{gap:8px;border:1px solid var(--border);background:transparent;color:var(--ink);border-radius:8px;font-size:12px;padding:4px 8px}.preset-name{font-weight:500}.preset-value{font:12px var(--mono);color:var(--muted)}.presets small{font-size:12px;color:var(--muted);margin-right:2px}.results{margin-bottom:8px}.resulthead{display:flex;gap:12px;align-items:flex-start;border-bottom:1px solid var(--border);padding-bottom:10px;margin-bottom:12px}.result-copy{min-width:0}.result-sub{margin-top:3px;font-family:var(--sans);font-variant-numeric:tabular-nums}.result-tools{gap:8px;flex-shrink:0}.copybar{gap:6px}.copybar select,.copybar button,.linkbtn{font-size:12px;padding:5px 8px;width:auto}.status{display:inline-flex;align-items:center;gap:6px;max-width:280px;padding:3px 8px;border:1px solid var(--border);border-radius:999px;background:var(--field);color:var(--muted);font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.status:before{content:"";width:6px;height:6px;border-radius:50%;background:var(--sub);flex:0 0 auto}.status.run:before{background:var(--ink);animation:pulse 1s ease-in-out infinite}.status.ok:before{background:var(--ok)}.status.error{border-color:color-mix(in srgb,var(--bad) 35%,var(--border));color:var(--bad);background:var(--bad-bg)}.status.error:before{background:var(--bad)}@keyframes pulse{50%{opacity:.35}}@media (prefers-reduced-motion:reduce){.status.run:before{animation:none}}.idle,.running{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;color:var(--muted);min-height:108px;text-align:center}.idle b,.running b{font:600 11px var(--mono);letter-spacing:.08em;color:var(--sub)}.callout{margin:12px 0;padding:8px 10px;border:1px solid var(--border);border-radius:8px;background:var(--field);color:var(--muted);font-size:12.5px;overflow-wrap:anywhere}.callout.warn{border-color:color-mix(in srgb,var(--warn) 30%,var(--border));background:var(--warn-bg);color:var(--warn)}body.locked main{min-height:calc(100vh - 120px);display:flex;flex-direction:column;align-items:center;justify-content:center}body.locked .console,body.locked .results,body.locked .foot{display:none}body.locked .access{display:grid;width:min(400px,100%);gap:14px;padding:22px 20px}body.locked .bootNotice,body.locked #bootNotice{width:min(400px,100%)}.lockmark{width:36px;height:36px;border:1px solid var(--border);border-radius:10px;display:grid;place-items:center;color:var(--muted)}.access-row{gap:8px}.access-row input{font-family:var(--mono)}.metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(112px,1fr));gap:8px;margin:0 0 12px}.metric{border:1px solid var(--border);border-radius:10px;padding:9px 10px;min-width:0;background:var(--field)}.metric small{display:block;color:var(--muted);font-size:11px}.metric strong{display:block;margin-top:2px;font:600 14px/1.4 var(--mono);overflow-wrap:anywhere}.metric.lead{background:var(--card);border-color:color-mix(in srgb,var(--ink) 16%,var(--border))}.metric.lead strong{font-size:18px}.metric.ok strong,.num.ok,.badge.ok{color:var(--ok)}.metric.warn strong,.num.warn{color:var(--warn)}.metric.bad strong,.num.bad{color:var(--bad)}.metric.fast strong,.num.fast{color:var(--ink)}.metric.medium strong,.num.medium{color:var(--medium)}.metric.slow strong,.num.slow{color:var(--slow)}.metric.timeout strong,.num.timeout{color:var(--timeout)}.badge{display:inline-flex;align-items:center;border-radius:999px;padding:1px 7px;font:600 11px/1.4 var(--mono);border:1px solid var(--border);background:transparent}.badge.ok{border-color:color-mix(in srgb,var(--ok) 35%,var(--border));background:var(--ok-bg)}.badge.warn{border-color:color-mix(in srgb,var(--warn) 35%,var(--border));background:var(--warn-bg);color:var(--warn)}.badge.bad{border-color:color-mix(in srgb,var(--bad) 35%,var(--border));background:var(--bad-bg);color:var(--bad)}.scroll{max-width:100%;overflow-x:auto;scrollbar-width:thin}table{border-collapse:collapse;width:100%;text-align:left}th,td{padding:7px 8px;border-bottom:1px solid var(--border);vertical-align:middle}th{font-size:11px;color:var(--muted);font-weight:500;white-space:nowrap}td{font:13px/1.45 var(--mono);overflow-wrap:anywhere}table.hops td{overflow-wrap:normal}table.hops td:nth-child(2),table.hops .rtt-val{white-space:nowrap}table.hops td:nth-child(3){font-family:var(--sans)}table.hops td:nth-child(3) .tag{font-family:var(--mono)}tr:last-child td{border-bottom:0}.ttl{color:var(--sub)}.rtt-cell{min-width:148px}.rtt{display:grid;grid-template-columns:minmax(48px,1fr) auto;gap:8px;align-items:center}.rtt svg,.stage svg{width:100%;height:6px;display:block}.rtt-val{font:13px var(--mono);text-align:right;white-space:nowrap}.tag{display:inline-flex;font:600 11px/1.4 var(--mono);white-space:nowrap;border:1px solid var(--border);border-radius:6px;padding:1px 6px;background:transparent;color:var(--muted)}.tag.c0,.tag.c3{color:var(--ink);border-color:color-mix(in srgb,var(--ink) 18%,var(--border))}.tag.c1,.tag.c4{color:var(--ink)}.tag.c2,.tag.c5{color:var(--muted)}.hop-loc{display:block;margin-top:2px;font:12px var(--sans);color:var(--muted)}.stage{display:grid;grid-template-columns:72px 1fr 72px;gap:10px;align-items:center;margin:7px 0;font:12.5px/1.45 var(--mono)}.stage span:last-child{text-align:right}.stage line,.rtt-track{stroke:var(--bar);stroke-width:6}.stage rect,.rtt-fill{fill:var(--ink)}.rtt-fill.medium,.spark-fill.medium{fill:var(--medium)}.rtt-fill.slow,.spark-fill.slow{fill:var(--slow)}.rtt-fill.timeout,.spark-fill.timeout{fill:var(--timeout)}.spark{margin:0 0 12px;padding:10px 10px 8px;border:1px solid var(--border);border-radius:10px;background:var(--field)}.spark-bars,.spark-axis{display:flex;align-items:flex-end}.spark-bars{height:56px;border-bottom:1px solid var(--border);gap:6px}.spark-col{flex:1;min-width:0;height:100%;display:flex;align-items:flex-end;justify-content:center}.spark-col svg{width:min(28px,80%);height:100%;display:block}.spark-axis{margin-top:6px;gap:6px}.spark-axis span{flex:1;text-align:center;font:11px var(--mono);color:var(--sub)}.spark-fill.fast{fill:var(--ink)}.spark-miss,.spark-axis .spark-miss{color:var(--bad)}.carriers{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}.carrier{border:1px solid var(--border);border-radius:10px;padding:10px;background:var(--field);min-width:0}.carrier h3{margin:0;font-size:13px;font-weight:600}.carrier-list{display:flex;flex-direction:column;gap:8px;margin-top:8px}.carrier-row{padding:8px 0 0;border-top:1px solid var(--border)}.carrier-row:first-child{border-top:0;padding-top:0}.carrier-city{font-size:12px;color:var(--muted)}.carrier-stats{display:flex;justify-content:space-between;gap:8px;margin-top:2px;font:600 13px var(--mono)}.path{margin-top:3px;font:12px/1.4 var(--mono);color:var(--muted);overflow-wrap:anywhere}.note{margin:8px 0}.foot{padding:16px 0 24px;gap:10px;border-top:1px solid var(--border);margin-top:18px;font-size:12px;color:var(--sub)}.sr{position:absolute;height:1px;width:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}textarea{font-family:var(--mono)}#copyFallback{margin-top:12px}@media(max-width:860px){.carriers{grid-template-columns:1fr}.console-top{flex-direction:column;align-items:stretch}.nodebox{min-width:0}}@media(max-width:700px){.shell{width:calc(100% - 20px)}.card{padding:14px 12px}.scope{max-width:42vw;overflow:hidden;text-overflow:ellipsis}.foot,.access-row,.inputrow,.resulthead{flex-wrap:wrap}.access-row input,.targetbox,.start{flex:1 1 100%}.copybar{flex-wrap:wrap;justify-content:flex-end}.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.stage{grid-template-columns:60px 1fr 64px;gap:6px}.result-tools{width:100%;justify-content:space-between}table.hops thead{display:none}table.hops,table.hops tbody,table.hops tr,table.hops td{display:block;width:100%}table.hops tr{padding:8px 0;border-bottom:1px solid var(--border)}table.hops td{border:0;padding:2px 0}table.hops .rtt{grid-template-columns:auto;justify-content:start}table.hops .rtt svg{display:none}}
+*{box-sizing:border-box}html,body{margin:0;min-height:100%;-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale;text-rendering:optimizeLegibility}body{color:var(--ink);background:var(--bg);font:13.5px/1.5 var(--sans);font-variant-numeric:tabular-nums}[hidden]{display:none!important}.shell{width:min(1080px,calc(100% - 40px));margin-inline:auto}.mast{position:sticky;top:0;z-index:5;border-bottom:1px solid var(--border);background:color-mix(in srgb,var(--bg) 92%,transparent);backdrop-filter:blur(10px)}.mastrow,.brand,.mast-tools,.copybar,.foot,.tabs,.inputrow,.presets,.access-row,.result-tools,.carrier-head,.preset{display:flex;align-items:center}.mastrow,.foot,.resulthead,.carrier-head,.console-top{justify-content:space-between}.mastrow{min-height:52px;gap:12px}.brand{gap:8px;min-width:0}.brand-text{display:flex;flex-direction:column;line-height:1.15}.brand-kicker{font:600 10px/1.2 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--sub)}.brand b{font-size:13.5px;letter-spacing:-.02em;font-weight:600}.logo rect{fill:transparent;stroke:var(--ink)}.logo path{fill:none;stroke:var(--ink);stroke-width:2;stroke-linecap:round;stroke-linejoin:round}.mast-tools{gap:8px;min-width:0;flex-shrink:1}.mast-tools button{flex-shrink:0}.iconbtn{width:32px;height:32px;padding:0;border:1px solid var(--border);border-radius:8px;background:var(--card);color:var(--muted);display:grid;place-items:center}.iconbtn svg,.lockmark svg{fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}.icon-moon{display:none}:root[data-theme=dark] .icon-sun{display:none}:root[data-theme=dark] .icon-moon{display:block}@media (prefers-color-scheme:dark){:root:not([data-theme]) .icon-sun{display:none}:root:not([data-theme]) .icon-moon{display:block}}:root[data-theme=light] .icon-sun{display:block}:root[data-theme=light] .icon-moon{display:none}.console,.results{margin-top:16px}.console-top{display:flex;gap:16px;align-items:flex-end;margin-bottom:14px}h1,h2,p{margin:0}h1{font-size:18px;line-height:1.3;letter-spacing:-.03em;font-weight:600;overflow-wrap:anywhere}h2{font-size:14px;line-height:1.35;letter-spacing:-.02em;font-weight:600}.intro,.muted,.access p,.note,.result-sub{color:var(--muted);font-size:12px}.intro{margin-top:4px}.nodebox{min-width:180px}.nodebox label,.targetbox label,#copyFallback label{display:block;margin-bottom:5px;font-size:11px;color:var(--muted)}.live-dot{display:inline-block;width:6px;height:6px;margin:0 6px 1px 0;border-radius:50%;background:var(--ok)}input,select,button,textarea{font:inherit;color:var(--ink)}input,select,textarea{width:100%;background:var(--inset);border:1px solid var(--hair);border-radius:8px;padding:8px 10px}select{padding-right:26px}button{cursor:pointer}button:disabled,select:disabled{opacity:.45;cursor:default}:focus-visible{outline:2px solid var(--ink);outline-offset:2px}.tabs-wrap{position:relative;margin:0 0 12px}.tabs{gap:2px;overflow-x:auto;padding:2px 10px;scrollbar-width:none;-webkit-mask-image:linear-gradient(90deg,transparent,#000 14px,#000 calc(100% - 14px),transparent);mask-image:linear-gradient(90deg,transparent,#000 14px,#000 calc(100% - 14px),transparent)}.tabs::-webkit-scrollbar{display:none}.tab{flex:0 0 auto;white-space:nowrap;border:0;background:var(--tab);color:var(--muted);padding:6px 10px;border-radius:8px;font-size:12.5px;font-weight:500}.tab[aria-selected=true]{background:var(--tab-on);color:var(--tab-on-ink)}.tab:hover{color:var(--ink)}.tab[aria-selected=true]:hover{color:var(--tab-on-ink)}.card{border:1px solid var(--border);border-radius:12px;background:var(--card);padding:16px 18px}.muted{margin:0 0 10px}.scope{min-width:0;overflow:hidden;text-overflow:ellipsis;font-size:11px;color:var(--muted);border:1px solid var(--border);border-radius:999px;padding:3px 8px;background:var(--card);white-space:nowrap}.inputrow{gap:8px;align-items:center}.targetbox{flex:1;min-width:0}.targetbox input{font:13px/1.4 var(--mono);min-height:38px;background:var(--inset)}.primary,.secondary,.linkbtn{display:inline-flex;align-items:center;justify-content:center;gap:6px;font-weight:600;border-radius:8px;padding:8px 12px;white-space:nowrap}.primary{background:var(--btn);color:var(--btn-ink);border:1px solid transparent}.primary:not(:disabled):hover{background:var(--btn-hover)}.play{fill:currentColor;flex:0 0 auto}.secondary,.linkbtn{border:1px solid var(--hair);background:transparent;color:var(--ink)}.secondary:hover,.linkbtn:hover,.preset:hover{border-color:var(--muted)}.start,.inputrow .secondary{min-height:38px}.presets{flex-wrap:wrap;gap:6px;margin-top:10px}.presets:empty{display:none}.preset{gap:8px;border:1px solid var(--border);background:transparent;color:var(--ink);border-radius:8px;font-size:12px;padding:4px 8px}.preset-name{font-weight:500}.preset-value{font:12px var(--mono);color:var(--muted)}.presets small{font-size:12px;color:var(--muted);margin-right:2px}.results{margin-bottom:8px}.resulthead{display:flex;gap:12px;align-items:flex-start;border-bottom:1px solid var(--border);padding-bottom:10px;margin-bottom:12px}.result-copy{min-width:0}.result-sub{margin-top:3px;font-family:var(--sans);font-variant-numeric:tabular-nums}.result-tools{gap:8px;flex-shrink:0}.copybar{gap:6px}.copybar select,.copybar button,.linkbtn{font-size:12px;padding:5px 8px;width:auto}.status{display:inline-flex;align-items:center;gap:6px;max-width:280px;padding:3px 8px;border:1px solid var(--border);border-radius:999px;background:var(--field);color:var(--muted);font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.status:before{content:"";width:6px;height:6px;border-radius:50%;background:var(--sub);flex:0 0 auto}.status.run:before{background:var(--ink);animation:pulse 1s ease-in-out infinite}.status.ok:before{background:var(--ok)}.status.error{border-color:color-mix(in srgb,var(--bad) 35%,var(--border));color:var(--bad);background:var(--bad-bg)}.status.error:before{background:var(--bad)}@keyframes pulse{50%{opacity:.35}}@media (prefers-reduced-motion:reduce){.status.run:before{animation:none}}.idle,.running{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;color:var(--muted);min-height:108px;text-align:center}.idle b,.running b{font:600 11px var(--mono);letter-spacing:.08em;color:var(--sub)}.callout{margin:12px 0;padding:8px 10px;border:1px solid var(--border);border-radius:8px;background:var(--field);color:var(--muted);font-size:12.5px;overflow-wrap:anywhere}.callout.warn{border-color:color-mix(in srgb,var(--warn) 30%,var(--border));background:var(--warn-bg);color:var(--warn)}.gate-shell{min-height:calc(100vh - 120px);display:flex;flex-direction:column;align-items:center;justify-content:center;padding-block:24px}.gate-card,.gate-shell .access{display:grid;width:min(420px,100%);gap:14px;padding:22px 20px}.gate-shell #bootNotice{width:min(420px,100%)}.checking p,.remember-box p{color:var(--muted);font-size:12px;margin:6px 0 0}.remember-box label{display:flex;align-items:center;gap:8px;cursor:pointer;font-size:13px;font-weight:600}.remember-box input{width:16px;height:16px;padding:0;margin:0;accent-color:var(--btn);cursor:pointer}.logout{white-space:nowrap;font-size:12px;padding:6px 9px}#app[hidden]{display:none!important}.lockmark{width:36px;height:36px;border:1px solid var(--border);border-radius:10px;display:grid;place-items:center;color:var(--muted)}.access-row{gap:8px}.access-row input{font-family:var(--mono)}.metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(112px,1fr));gap:8px;margin:0 0 12px}.metric{border:1px solid var(--border);border-radius:10px;padding:9px 10px;min-width:0;background:var(--field)}.metric small{display:block;color:var(--muted);font-size:11px}.metric strong{display:block;margin-top:2px;font:600 14px/1.4 var(--mono);overflow-wrap:anywhere}.metric.lead{background:var(--card);border-color:color-mix(in srgb,var(--ink) 16%,var(--border))}.metric.lead strong{font-size:18px}.metric.ok strong,.num.ok,.badge.ok{color:var(--ok)}.metric.warn strong,.num.warn{color:var(--warn)}.metric.bad strong,.num.bad{color:var(--bad)}.metric.fast strong,.num.fast{color:var(--ink)}.metric.medium strong,.num.medium{color:var(--medium)}.metric.slow strong,.num.slow{color:var(--slow)}.metric.timeout strong,.num.timeout{color:var(--timeout)}.badge{display:inline-flex;align-items:center;border-radius:999px;padding:1px 7px;font:600 11px/1.4 var(--mono);border:1px solid var(--border);background:transparent}.badge.ok{border-color:color-mix(in srgb,var(--ok) 35%,var(--border));background:var(--ok-bg)}.badge.warn{border-color:color-mix(in srgb,var(--warn) 35%,var(--border));background:var(--warn-bg);color:var(--warn)}.badge.bad{border-color:color-mix(in srgb,var(--bad) 35%,var(--border));background:var(--bad-bg);color:var(--bad)}.scroll{max-width:100%;overflow-x:auto;scrollbar-width:thin}table{border-collapse:collapse;width:100%;text-align:left}th,td{padding:7px 8px;border-bottom:1px solid var(--border);vertical-align:middle}th{font-size:11px;color:var(--muted);font-weight:500;white-space:nowrap}td{font:13px/1.45 var(--mono);overflow-wrap:anywhere}table.hops td{overflow-wrap:normal}table.hops td:nth-child(2),table.hops .rtt-val{white-space:nowrap}table.hops td:nth-child(3){font-family:var(--sans)}table.hops td:nth-child(3) .tag{font-family:var(--mono)}tr:last-child td{border-bottom:0}.ttl{color:var(--sub)}.rtt-cell{min-width:148px}.rtt{display:grid;grid-template-columns:minmax(48px,1fr) auto;gap:8px;align-items:center}.rtt svg,.stage svg{width:100%;height:6px;display:block}.rtt-val{font:13px var(--mono);text-align:right;white-space:nowrap}.tag{display:inline-flex;font:600 11px/1.4 var(--mono);white-space:nowrap;border:1px solid var(--border);border-radius:6px;padding:1px 6px;background:transparent;color:var(--muted)}.tag.c0,.tag.c3{color:var(--ink);border-color:color-mix(in srgb,var(--ink) 18%,var(--border))}.tag.c1,.tag.c4{color:var(--ink)}.tag.c2,.tag.c5{color:var(--muted)}.hop-loc{display:block;margin-top:2px;font:12px var(--sans);color:var(--muted)}.stage{display:grid;grid-template-columns:72px 1fr 72px;gap:10px;align-items:center;margin:7px 0;font:12.5px/1.45 var(--mono)}.stage span:last-child{text-align:right}.stage line,.rtt-track{stroke:var(--bar);stroke-width:6}.stage rect,.rtt-fill{fill:var(--ink)}.rtt-fill.medium,.spark-fill.medium{fill:var(--medium)}.rtt-fill.slow,.spark-fill.slow{fill:var(--slow)}.rtt-fill.timeout,.spark-fill.timeout{fill:var(--timeout)}.spark{margin:0 0 12px;padding:10px 10px 8px;border:1px solid var(--border);border-radius:10px;background:var(--field)}.spark-bars,.spark-axis{display:flex;align-items:flex-end}.spark-bars{height:56px;border-bottom:1px solid var(--border);gap:6px}.spark-col{flex:1;min-width:0;height:100%;display:flex;align-items:flex-end;justify-content:center}.spark-col svg{width:min(28px,80%);height:100%;display:block}.spark-axis{margin-top:6px;gap:6px}.spark-axis span{flex:1;text-align:center;font:11px var(--mono);color:var(--sub)}.spark-fill.fast{fill:var(--ink)}.spark-miss,.spark-axis .spark-miss{color:var(--bad)}.carriers{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}.carrier{border:1px solid var(--border);border-radius:10px;padding:10px;background:var(--field);min-width:0}.carrier h3{margin:0;font-size:13px;font-weight:600}.carrier-list{display:flex;flex-direction:column;gap:8px;margin-top:8px}.carrier-row{padding:8px 0 0;border-top:1px solid var(--border)}.carrier-row:first-child{border-top:0;padding-top:0}.carrier-city{font-size:12px;color:var(--muted)}.carrier-stats{display:flex;justify-content:space-between;gap:8px;margin-top:2px;font:600 13px var(--mono)}.path{margin-top:3px;font:12px/1.4 var(--mono);color:var(--muted);overflow-wrap:anywhere}.note{margin:8px 0}.foot{padding:16px 0 24px;gap:10px;border-top:1px solid var(--border);margin-top:18px;font-size:12px;color:var(--sub)}.sr{position:absolute;height:1px;width:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}textarea{font-family:var(--mono)}#copyFallback{margin-top:12px}@media(max-width:860px){.carriers{grid-template-columns:1fr}.console-top{flex-direction:column;align-items:stretch}.nodebox{min-width:0}}@media(max-width:700px){.shell{width:calc(100% - 20px)}.card{padding:14px 12px}.scope{max-width:42vw;overflow:hidden;text-overflow:ellipsis}.foot,.access-row,.inputrow,.resulthead{flex-wrap:wrap}.access-row input,.targetbox,.start{flex:1 1 100%}.copybar{flex-wrap:wrap;justify-content:flex-end}.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.stage{grid-template-columns:60px 1fr 64px;gap:6px}.result-tools{width:100%;justify-content:space-between}table.hops thead{display:none}table.hops,table.hops tbody,table.hops tr,table.hops td{display:block;width:100%}table.hops tr{padding:8px 0;border-bottom:1px solid var(--border)}table.hops td{border:0;padding:2px 0}table.hops .rtt{grid-template-columns:auto;justify-content:start}table.hops .rtt svg{display:none}}
 </style>
 </head>
 <body>
@@ -1059,23 +1536,38 @@ var renderPage = () => `<!doctype html>
     </div>
     <div class="mast-tools">
       <span id="scope" class="scope" hidden></span>
+      <button id="logout" class="secondary logout" type="button" hidden>退出登录</button>
       <button id="themeToggle" class="iconbtn" type="button" aria-label="切换到深色主题" title="切换主题">
         <svg class="icon-sun" viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M3 12h2M19 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
         <svg class="icon-moon" viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path d="M16.5 13.5A7 7 0 0 1 10 4.2 7.2 7.2 0 1 0 19.8 14a6.8 6.8 0 0 1-3.3-.5z"/></svg>
       </button>
     </div>
   </div></header>
-  <main class="shell">
+  <main id="gate" class="shell gate-shell" aria-label="面板访问验证">
+    <div id="checking" class="card gate-card checking" role="status" aria-live="polite">
+      <div class="lockmark" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg></div>
+      <div><h2 id="checkingTitle">正在验证访问权限</h2><p id="checkingText">稍候片刻，正在连接 NodeGet 主控。</p></div>
+    </div>
     <form id="access" class="card access" hidden>
       <div class="lockmark" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg></div>
-      <div class="access-copy"><h2>输入访问口令</h2><p>此面板已锁定。口令仅保存在本页内存中，不会写入 Cookie。</p></div>
+      <div class="access-copy"><h2>输入访问口令</h2><p>此面板已锁定。请输入访问口令后继续。</p></div>
       <div class="access-row">
         <label class="sr" for="pass">访问口令</label>
         <input id="pass" type="password" maxlength="256" autocomplete="off" required placeholder="访问口令">
         <button class="primary" type="submit"><svg class="play" viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M4.2 2.8v10.4L13 8z"/></svg>解锁面板</button>
       </div>
+      <div class="remember-box">
+        <label for="remember"><input id="remember" type="checkbox" checked> 记住登录</label>
+        <p id="rememberHelp">仅保留有时限的会话令牌，默认 7 天，不保存口令。公用设备请取消勾选。</p>
+      </div>
     </form>
-    <div id="bootNotice" class="callout" hidden><span id="bootText"></span> <button type="button" class="linkbtn" id="retry">重新加载</button></div>
+    <div id="bootNotice" class="callout" role="status" hidden><span id="bootText"></span> <button type="button" class="linkbtn" id="retry">重新加载</button></div>
+    <noscript><p class="callout">诊断面板需要开启 JavaScript。</p></noscript>
+  </main>
+  <div id="app" hidden inert>
+  <main class="shell">
+    <div id="nodeNotice" class="callout" role="status" hidden><span id="nodeNoticeText"></span> <button type="button" class="linkbtn" id="nodeRetry">重新加载</button></div>
+    <p id="rememberNotice" class="callout" role="status" hidden></p>
     <section class="card console" id="console">
       <div class="console-top">
         <div>
@@ -1112,9 +1604,9 @@ var renderPage = () => `<!doctype html>
       <div id="output"></div>
       <div id="copyFallback" hidden><label for="reportText">浏览器未允许写入剪贴板，请手动复制：</label><textarea id="reportText" rows="8" readonly></textarea></div>
     </section>
-    <noscript><p class="callout">诊断面板需要开启 JavaScript。</p></noscript>
   </main>
   <footer class="shell foot"><span>NodeGet Looking Glass</span><span>测量来自所选节点，不代表本机网络。</span></footer>
+  </div>
   <script>(() => {
   'use strict';
   const $ = (id) => document.getElementById(id);
@@ -1133,6 +1625,7 @@ var renderPage = () => `<!doctype html>
     carriers: ['三网连测', '全国三网一键连测', '对管理员配置的电信、联通和移动目标进行同批测量。', '', '', 'CARRIERS'],
   };
   let mode = 'ping', nodes = [], shortcuts = [], passcode = '', active = null, initialized = false, report = null, themeLocked = false;
+  let session = null, expiryTimer = null, rememberMessage = '';
   const drafts = Object.create(null);
   const bootstrapUrl = new URL(location.href);
   const fragment = new URLSearchParams(bootstrapUrl.hash.replace(/^#\\??/, ''));
@@ -1169,11 +1662,67 @@ var renderPage = () => `<!doctype html>
   }
   bootstrapUrl.search = '';
   bootstrapUrl.hash = '';
-  const sessionHeaders = () => passcode ? { 'X-LG-Passcode': passcode } : {};
-  async function api(endpoint, data, signal) {
+  // Scope persistence to the worker route, including both documented aliases.
+  // localStorage is origin-bound; an embedded frame may deny or partition it.
+  const path = bootstrapUrl.pathname.replace(/\\/index\\.html$/, '').replace(/\\/+$/, '');
+  const scopePath = path.replace(/^\\/worker-route\\//, '/nodeget/worker-route/');
+  const storageKey = 'nodeget-lg:session:' + scopePath;
+  const secureRemember = bootstrapUrl.protocol === 'https:';
+  if (!secureRemember) {
+    $('remember').checked = false; $('remember').disabled = true;
+    $('rememberHelp').textContent = 'HTTP 连接不保存登录会话。使用 HTTPS 后即可记住登录。';
+  }
+  function validSession(value) {
+    return value && typeof value.sessionToken === 'string' &&
+      /^[\\x21-\\x7e]{1,256}$/.test(value.sessionToken) &&
+      Number.isFinite(value.expiresAt) && value.expiresAt > Date.now();
+  }
+  // Delete only the session this tab actually owns. A stale tab may have
+  // received a 401 while another tab has already saved a fresh session.
+  function forgetSession(token) {
+    if (!token) return;
+    try {
+      const current = JSON.parse(localStorage.getItem(storageKey) || 'null');
+      if (current?.sessionToken === token) localStorage.removeItem(storageKey);
+    } catch { /* unavailable or invalid in another frame */ }
+  }
+  function forgetRaw(raw) {
+    try {
+      if (raw !== null && localStorage.getItem(storageKey) === raw) localStorage.removeItem(storageKey);
+    } catch { /* unavailable in some frames */ }
+  }
+  function restoreSession() {
+    let raw = null;
+    try {
+      raw = localStorage.getItem(storageKey);
+      if (!raw) return;
+      if (!secureRemember || raw.length > 1024) { forgetRaw(raw); return; }
+      const saved = JSON.parse(raw);
+      if (validSession(saved)) session = {sessionToken:saved.sessionToken,expiresAt:saved.expiresAt};
+      else forgetRaw(raw);
+    } catch { forgetRaw(raw); }
+  }
+  function rememberSession(remember) {
+    if (!secureRemember || !remember) return;
+    if (!session) {
+      rememberMessage = '当前主控未配置可持续的登录会话。刷新或关闭页面后需要重新输入口令。';
+      return;
+    }
+    try { localStorage.setItem(storageKey, JSON.stringify(session)); }
+    catch { rememberMessage = '浏览器不允许保存会话。本页仍可使用，刷新或重新打开可能需要解锁。'; }
+  }
+  function clearSession(discardStored = true) {
+    const owned = session?.sessionToken;
+    session = null; passcode = ''; rememberMessage = '';
+    clearTimeout(expiryTimer); expiryTimer = null;
+    if (discardStored) forgetSession(owned);
+    $('pass').value = '';
+  }
+  const sessionHeaders = () => session ? { 'X-LG-Session': session.sessionToken } : passcode ? { 'X-LG-Passcode': passcode } : {};
+  async function api(endpoint, data, signal, loginPasscode) {
     const url = new URL(bootstrapUrl);
     url.searchParams.set('api', endpoint);
-    const headers = sessionHeaders();
+    const headers = endpoint === 'login' ? { 'X-LG-Passcode': loginPasscode } : sessionHeaders();
     if (data !== undefined) headers['Content-Type'] = 'application/json';
     const response = await fetch(url, {
       method: data === undefined ? 'GET' : 'POST',
@@ -1182,7 +1731,7 @@ var renderPage = () => `<!doctype html>
       body: data === undefined ? undefined : JSON.stringify(data), signal,
     });
     let payload;
-    try { payload = await response.json(); } catch { throw new Error('主控没有返回 JSON（HTTP ' + response.status + '）。请检查 Worker 路由。'); }
+    try { payload = await response.json(); } catch (e) { if (signal?.aborted) throw e; throw new Error('主控没有返回 JSON（HTTP ' + response.status + '）。请检查 Worker 路由。'); }
     if (!response.ok || payload.error) {
       const error = new Error(typeof payload.error === 'string' ? payload.error : '请求未完成（HTTP ' + response.status + '）。');
       error.status = response.status;
@@ -1231,49 +1780,122 @@ var renderPage = () => `<!doctype html>
     stopRun(); resetResults(); $('nodeName').textContent = nodes.find((x) => x.id === $('nodes').value)?.name || '节点';
     refreshButtons();
   }
-  function lock(message) {
-    passcode = ''; $('pass').value = ''; initialized = false; nodes = []; shortcuts = [];
-    document.body.classList.add('locked');
-    $('scope').hidden = true; $('nodes').disabled = true;
-    $('nodes').replaceChildren(new Option('请先解锁', '')); $('nodeName').textContent = '节点';
-    $('presets').replaceChildren(); $('access').hidden = false; $('bootNotice').hidden = !message;
-    $('bootText').textContent = message || ''; $('retry').hidden = true; refreshButtons(); $('pass').focus();
+  // Never reveal protected content before bootstrap succeeds; this is also
+  // enforced by hidden/inert in the original HTML, before JavaScript executes.
+  let loadId = 0, authCtl = null;
+  function showGate() {
+    $('app').hidden = true; $('app').setAttribute('inert','');
+    $('scope').hidden = true; $('logout').hidden = true; $('gate').hidden = false;
+    initialized = false; stopRun(); refreshButtons();
   }
-  let loadId = 0;
-  async function load() {
+  function scrubApp() {
+    nodes = []; shortcuts = [];
+    $('nodeName').textContent = '节点'; $('nodes').replaceChildren(new Option('请先解锁', ''));
+    $('nodes').disabled = true; $('presets').replaceChildren();
+    $('target').value = ''; for (const key of Object.keys(drafts)) delete drafts[key];
+    $('nodeNotice').hidden = true; $('nodeNoticeText').textContent = '';
+    $('rememberNotice').hidden = true; $('rememberNotice').textContent = '';
+    resetResults();
+  }
+  function gateMessage(message, retry = false) {
+    $('bootNotice').hidden = !message; $('bootText').textContent = message || '';
+    $('retry').hidden = !retry;
+  }
+  function lock(message = '', discardStored = true) {
+    ++loadId; if (authCtl) authCtl.abort(); authCtl = null;
+    showGate(); clearSession(discardStored); scrubApp();
+    $('checking').hidden = true; $('access').hidden = false;
+    $('access').querySelector('button').disabled = false;
+    gateMessage(message); $('pass').focus();
+  }
+  function watchExpiry() {
+    clearTimeout(expiryTimer);
+    if (!session) return;
+    const remaining = session.expiresAt - Date.now();
+    if (remaining <= 0) { lock('登录会话已过期，请重新解锁。'); return; }
+    expiryTimer = setTimeout(watchExpiry, Math.min(remaining, 2147483647));
+  }
+  async function load(login) {
     const id = ++loadId;
+    if (authCtl) authCtl.abort();
+    const ctl = new AbortController(); authCtl = ctl;
+    showGate(); scrubApp(); gateMessage('');
+    $('checking').hidden = false; $('access').hidden = true;
+    $('checkingTitle').textContent = login ? '正在解锁面板' : '正在验证访问权限';
+    $('checkingText').textContent = '稍候片刻，正在连接 NodeGet 主控。';
     $('retry').disabled = true; $('access').querySelector('button').disabled = true;
-    const ctl = new AbortController();
     const timer = setTimeout(() => ctl.abort(), 15000);
+    let loggedIn = false;
     try {
+      if (login) {
+        const {code,remember} = login; // only the login request or explicit memory-only fallback uses the raw code
+        const data = await api('login', {remember}, ctl.signal, code); login.code = '';
+        if (id !== loadId) return;
+        clearSession(!remember);
+        if (validSession(data)) session = {sessionToken:data.sessionToken,expiresAt:data.expiresAt};
+        else if (data.sessionToken === null && data.expiresAt === null) passcode = code;
+        else throw new Error('主控未返回有效登录会话。');
+        rememberSession(remember); loggedIn = true;
+      }
+      if (session && !validSession(session)) clearSession();
       const data = await api('bootstrap', undefined, ctl.signal);
       if (id !== loadId) return;
-      if (!Array.isArray(data.nodes) || !Array.isArray(data.quickTargets)) throw new Error('面板配置格式不正确，未加载节点。');
+      if (!Array.isArray(data.nodes) || !Array.isArray(data.quickTargets) || typeof data.publicMode !== 'boolean')
+        throw new Error('面板配置格式不正确，未加载节点。');
+      if (data.publicMode) clearSession();
       nodes = data.nodes.filter((x) => x && typeof x.id === 'string' && typeof x.name === 'string');
       shortcuts = data.quickTargets.filter((x) => x && typeof x.target === 'string' && typeof x.label === 'string');
       $('nodes').replaceChildren(...nodes.map((x) => new Option(x.name, x.id)));
       if (nodes.some((x) => x.id === selectedNode)) $('nodes').value = selectedNode;
       if (!nodes.length) $('nodes').append(new Option('没有在线节点', ''));
-      $('nodes').disabled = !nodes.length; initialized = true; $('access').hidden = true;
-      document.body.classList.remove('locked');
+      $('nodes').disabled = !nodes.length;
       $('scope').textContent = data.publicMode ? '公开模式 · 仅限预设目标' : '口令模式 · 单目标诊断';
-      $('scope').hidden = false;
-      $('retry').hidden = false;
-      $('bootNotice').hidden = nodes.length > 0 && (!selectedNode || nodes.some((x) => x.id === selectedNode));
-      $('bootText').textContent = !nodes.length ? '当前没有可用的在线节点。' : '链接中的节点不在线，已选择可用节点。';
+      $('nodeNotice').hidden = nodes.length > 0 && (!selectedNode || nodes.some((x) => x.id === selectedNode));
+      $('nodeNoticeText').textContent = !nodes.length ? '当前没有可用的在线节点。' : '链接中的节点不在线，已选择可用节点。';
+      $('rememberNotice').hidden = !rememberMessage;
+      $('rememberNotice').textContent = rememberMessage;
       updateNode(); drawPresets();
+      if (session && !validSession(session)) { lock('登录会话已过期，请重新解锁。'); return; }
+      initialized = true; $('scope').hidden = false; $('logout').hidden = data.publicMode;
+      $('gate').hidden = true; $('app').removeAttribute('inert'); $('app').hidden = false;
+      refreshButtons(); watchExpiry();
+      if (login) $('nodes').focus();
     } catch (e) {
       if (id !== loadId) return;
-      if (e.status === 401) lock(passcode ? '口令未通过，请重试。' : '');
+      if (e.status === 401) lock(login ? '口令未通过或会话已失效，请重新解锁。' : session || passcode ? '登录会话已失效，请重新解锁。' : '');
       else {
-        $('bootNotice').hidden = false; $('retry').hidden = false;
-        $('bootText').textContent = e.name === 'AbortError' ? '加载节点超时。' : e.message;
-        initialized = false; $('nodes').disabled = true; refreshButtons();
+        const text = e.name === 'AbortError' ? '连接主控超时，请重试。' : e.message || '未能连接主控，请重试。';
+        if (login && !loggedIn) {
+          $('checking').hidden = true; $('access').hidden = false;
+          gateMessage(text); $('pass').focus();
+        } else {
+          $('checkingTitle').textContent = '暂时无法加载面板';
+          $('checkingText').textContent = '未完成访问验证。';
+          gateMessage(text, true);
+        }
       }
-    } finally { clearTimeout(timer); if (id === loadId) { $('access').querySelector('button').disabled = false; $('retry').disabled = false; } }
+    } finally { clearTimeout(timer); if (id === loadId) { authCtl = null; $('access').querySelector('button').disabled = false; $('retry').disabled = false; } }
   }
-  $('access').addEventListener('submit', (e) => { e.preventDefault(); passcode = $('pass').value; $('pass').value = ''; load(); });
-  $('retry').addEventListener('click', load);
+  $('access').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const code = $('pass').value, remember = $('remember').checked;
+    $('pass').value = ''; load({code,remember});
+  });
+  $('retry').addEventListener('click', () => load());
+  $('nodeRetry').addEventListener('click', () => load());
+  $('logout').addEventListener('click', () => lock('已退出登录。'));
+  // An explicit logout in another same-origin tab clears the remembered session
+  // locally as well. If storage is unavailable, the current page can still work.
+  window.addEventListener('storage', (event) => {
+    if (event.key !== storageKey || event.newValue !== null || !session) return;
+    try {
+      const old = JSON.parse(event.oldValue || 'null');
+      if (old?.sessionToken === session.sessionToken) lock('已退出登录。', false);
+    } catch { /* unrelated or malformed value */ }
+  });
+  // Back/forward cache restores a DOM snapshot; hide it before it can be saved.
+  window.addEventListener('pagehide', (event) => { if (event.persisted) showGate(); });
+  window.addEventListener('pageshow', (event) => { if (event.persisted) load(); });
   $('nodes').addEventListener('change', updateNode);
   function presetFor(value) {
     if (mode === 'http') return value;
@@ -1571,7 +2193,7 @@ var renderPage = () => `<!doctype html>
     } catch (e) {
       if (active === job) {
         report = null; $('copybar').hidden = true; $('output').replaceChildren(idleState());
-        if (e.status === 401) lock('口令已失效，请重新解锁。');
+        if (e.status === 401) { lock('登录会话已失效，请重新解锁。'); return; }
         status(e.message || '未能完成诊断。',true);
       }
     } finally { clearTimeout(job.timer); if (active === job) { active = null; refreshButtons(); } }
@@ -1610,7 +2232,7 @@ var renderPage = () => `<!doctype html>
       status('请复制下方已选中的报告。');
     }
   });
-  choose('ping',true); load();
+  choose('ping',true); restoreSession(); load();
 })();
 <\/script>
 </body>
@@ -1682,11 +2304,16 @@ async function onRoute(req, env, _ctx) {
       if (method !== "GET" && method !== "HEAD") return json2({ error: "仅支持 GET / HEAD。" }, 405);
       return new Response(method === "HEAD" ? null : renderPage(), { headers: { ...common, "content-type": "text/html; charset=utf-8" } });
     }
-    if (api !== "bootstrap" && api !== "run") return json2({ error: "接口不存在。" }, 404);
+    if (api !== "bootstrap" && api !== "run" && api !== "login") return json2({ error: "接口不存在。" }, 404);
     const expected = api === "bootstrap" ? "GET" : "POST";
     if (method !== expected) return json2({ error: "请求方式错误。" }, 405);
     limits.charge(clientKey(req));
-    assertAccess(req, env);
+    if (api === "login") {
+      const input2 = await body(req);
+      if (Object.keys(input2).length !== 1 || typeof input2.remember !== "boolean") throw new TargetError("登录请求仅接受 remember 布尔值。");
+      return json2(issueSession(req, env, _ctx, input2.remember));
+    }
+    assertAccess(req, env, _ctx);
     if (api === "bootstrap") return json2(await bootstrap(env));
     const input = await body(req);
     if (input.mode === "carriers") limits.charge(clientKey(req), Date.now(), 5);
@@ -1717,3 +2344,8 @@ var worker_default = { onRoute, onCall };
 export {
   worker_default as default
 };
+/*! Bundled license information:
+
+@noble/hashes/esm/utils.js:
+  (*! noble-hashes - MIT License (c) 2022 Paul Miller (paulmillr.com) *)
+*/

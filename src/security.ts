@@ -1,10 +1,12 @@
 import { canonicalPeer } from './validators.ts';
+import { hmac } from '@noble/hashes/hmac';
+import { sha256 } from '@noble/hashes/sha256';
 
 export class SecurityError extends Error {
   readonly status:number;
   constructor(status:number,message:string) { super(message); this.status=status; }
 }
-type AccessEnv = { ACCESS_PASSCODE?:string };
+export type AccessEnv = { ACCESS_PASSCODE?:string; NODEGET_TOKEN?:string; SESSION_SECRET?:string; SESSION_TTL_DAYS?:string };
 function passcode(env:AccessEnv):string|undefined {
   const x = env.ACCESS_PASSCODE;
   if(x===undefined||x==='')return undefined;
@@ -22,11 +24,69 @@ const deny=()=>new SecurityError(401,'请先输入访问口令。');
 export function clientKey(request:Request):string {
   return canonicalPeer(request.headers.get('NG-Connecting-IP')??'')??'shared';
 }
-export function assertAccess(request:Request,env:AccessEnv):void {
+// NodeGet generates 16 alphanumeric key characters and 32 random secret characters.
+// Username/password credentials may be much weaker; never sign with a low-entropy
+// passcode or password. An optional independent 256-bit secret supports those deployments.
+const NATIVE_TOKEN=/^[A-Za-z0-9]{16}:[A-Za-z0-9]{32}$/;
+const HEX256=/^[0-9a-f]{64}$/i;
+const LONG_TTL=86_400_000, SHORT_TTL=28_800_000;
+function sessionPolicy(env:AccessEnv){
+  const ttl=env.SESSION_TTL_DAYS===undefined?'7':env.SESSION_TTL_DAYS;
+  if(typeof ttl!=='string'||!/^(?:[1-9]|[12][0-9]|30)$/.test(ttl)||String(Number(ttl))!==ttl)throw new SecurityError(503,'SESSION_TTL_DAYS 必须为 1–30 天的整数。');
+  const explicit=env.SESSION_SECRET;
+  if(explicit!==undefined&&(typeof explicit!=='string'||explicit.length!==64||!HEX256.test(explicit)))throw new SecurityError(503,'SESSION_SECRET 必须为随机 32 字节的 64 位十六进制字符串。');
+  return {ttl:Number(ttl)*LONG_TTL,explicit};
+}
+function sessionKey(env:AccessEnv,secret:string,ctx:unknown){
+  const {ttl,explicit}=sessionPolicy(env);
+  const apiToken=env.NODEGET_TOKEN;
+  if(typeof apiToken!=='string'||!apiToken||apiToken.length>4096)throw new SecurityError(503,'Worker 的 NODEGET_TOKEN 配置无效。');
+  if(explicit===undefined&&(apiToken.length!==49||!NATIVE_TOKEN.test(apiToken)))return null;
+  const name=ctx&&typeof ctx==='object'?(ctx as {workerName?:unknown}).workerName:null;
+  if(typeof name!=='string'||!name.trim()||name.length>256||/[\x00-\x1f\x7f]/.test(name))throw new SecurityError(503,'无法建立此 Worker 的登录会话。');
+  // Domain separate and bind the current configuration; JSON arrays avoid delimiter
+  // ambiguity. Even with an explicit secret, changing the backing token/passcode,
+  // Worker identity or expiration policy invalidates previous sessions.
+  const key=hmac(sha256,explicit===undefined?apiToken:explicit.toLowerCase(),JSON.stringify([
+    'nodeget-looking-glass/session-key/v1',name,explicit===undefined?null:apiToken,secret,ttl
+  ]));
+  return {key,ttl};
+}
+function signature(key:Uint8Array,payload:string):string {
+  // Use established HMAC-SHA256 implementation; the fixed wire encoding is ASCII.
+  return Array.from(hmac(sha256,key,'nodeget-looking-glass/auth/v1:'+payload),n=>n.toString(16).padStart(2,'0')).join('');
+}
+export function issueSession(request:Request,env:AccessEnv,ctx:unknown,remember:boolean,now=Date.now()):{sessionToken:string|null;expiresAt:number|null}{
+  const secret=passcode(env);
+  if(!secret)throw new SecurityError(409,'公开模式无需登录。');
+  const header=request.headers.get('x-lg-passcode');
+  if(header===null||!equalCode(header,secret))throw deny();
+  const signing=sessionKey(env,secret,ctx);
+  if(!signing)return {sessionToken:null,expiresAt:null};
+  const expiresAt=now+(remember?signing.ttl:SHORT_TTL);
+  const payload='v1.'+now+'.'+expiresAt;
+  return {sessionToken:payload+'.'+signature(signing.key,payload),expiresAt};
+}
+function verifySession(token:string,env:AccessEnv,secret:string,ctx:unknown,now:number):boolean{
+  // Reject malformed/oversized tokens before deriving or comparing a MAC; accept a
+  // single canonical ASCII representation, exactly v1 + integer timestamps + MAC.
+  if(token.length>113)return false;
+  const match=/^v1\.([1-9][0-9]{0,15})\.([1-9][0-9]{0,15})\.([0-9a-f]{64})$/.exec(token);
+  if(!match)return false;
+  const signing=sessionKey(env,secret,ctx);
+  if(!signing)return false;
+  const issued=Number(match[1]),expires=Number(match[2]),duration=expires-issued;
+  if(!Number.isSafeInteger(issued)||!Number.isSafeInteger(expires)||issued>now||expires<=now||
+     (duration!==SHORT_TTL&&duration!==signing.ttl))return false;
+  return equalCode(match[3],signature(signing.key,'v1.'+match[1]+'.'+match[2]));
+}
+export function assertAccess(request:Request,env:AccessEnv,ctx?:unknown,now=Date.now()):void {
   const secret=passcode(env);
   if(!secret)return;
   const header=request.headers.get('x-lg-passcode');
-  if(header===null||!equalCode(header,secret))throw deny();
+  if(header!==null){if(!equalCode(header,secret))throw deny();return;}
+  const token=request.headers.get('x-lg-session');
+  if(token===null||!verifySession(token,env,secret,ctx,now))throw deny();
 }
 
 type LimitOptions={perMinute?:number;maxConcurrent?:number;leaseMs?:number;maxPeers?:number};

@@ -16,6 +16,7 @@
     carriers: ['三网连测', '全国三网一键连测', '对管理员配置的电信、联通和移动目标进行同批测量。', '', '', 'CARRIERS'],
   };
   let mode = 'ping', nodes = [], shortcuts = [], passcode = '', active = null, initialized = false, report = null, themeLocked = false;
+  let session = null, expiryTimer = null, rememberMessage = '';
   const drafts = Object.create(null);
   const bootstrapUrl = new URL(location.href);
   const fragment = new URLSearchParams(bootstrapUrl.hash.replace(/^#\??/, ''));
@@ -52,11 +53,67 @@
   }
   bootstrapUrl.search = '';
   bootstrapUrl.hash = '';
-  const sessionHeaders = () => passcode ? { 'X-LG-Passcode': passcode } : {};
-  async function api(endpoint, data, signal) {
+  // Scope persistence to the worker route, including both documented aliases.
+  // localStorage is origin-bound; an embedded frame may deny or partition it.
+  const path = bootstrapUrl.pathname.replace(/\/index\.html$/, '').replace(/\/+$/, '');
+  const scopePath = path.replace(/^\/worker-route\//, '/nodeget/worker-route/');
+  const storageKey = 'nodeget-lg:session:' + scopePath;
+  const secureRemember = bootstrapUrl.protocol === 'https:';
+  if (!secureRemember) {
+    $('remember').checked = false; $('remember').disabled = true;
+    $('rememberHelp').textContent = 'HTTP 连接不保存登录会话。使用 HTTPS 后即可记住登录。';
+  }
+  function validSession(value) {
+    return value && typeof value.sessionToken === 'string' &&
+      /^[\x21-\x7e]{1,256}$/.test(value.sessionToken) &&
+      Number.isFinite(value.expiresAt) && value.expiresAt > Date.now();
+  }
+  // Delete only the session this tab actually owns. A stale tab may have
+  // received a 401 while another tab has already saved a fresh session.
+  function forgetSession(token) {
+    if (!token) return;
+    try {
+      const current = JSON.parse(localStorage.getItem(storageKey) || 'null');
+      if (current?.sessionToken === token) localStorage.removeItem(storageKey);
+    } catch { /* unavailable or invalid in another frame */ }
+  }
+  function forgetRaw(raw) {
+    try {
+      if (raw !== null && localStorage.getItem(storageKey) === raw) localStorage.removeItem(storageKey);
+    } catch { /* unavailable in some frames */ }
+  }
+  function restoreSession() {
+    let raw = null;
+    try {
+      raw = localStorage.getItem(storageKey);
+      if (!raw) return;
+      if (!secureRemember || raw.length > 1024) { forgetRaw(raw); return; }
+      const saved = JSON.parse(raw);
+      if (validSession(saved)) session = {sessionToken:saved.sessionToken,expiresAt:saved.expiresAt};
+      else forgetRaw(raw);
+    } catch { forgetRaw(raw); }
+  }
+  function rememberSession(remember) {
+    if (!secureRemember || !remember) return;
+    if (!session) {
+      rememberMessage = '当前主控未配置可持续的登录会话。刷新或关闭页面后需要重新输入口令。';
+      return;
+    }
+    try { localStorage.setItem(storageKey, JSON.stringify(session)); }
+    catch { rememberMessage = '浏览器不允许保存会话。本页仍可使用，刷新或重新打开可能需要解锁。'; }
+  }
+  function clearSession(discardStored = true) {
+    const owned = session?.sessionToken;
+    session = null; passcode = ''; rememberMessage = '';
+    clearTimeout(expiryTimer); expiryTimer = null;
+    if (discardStored) forgetSession(owned);
+    $('pass').value = '';
+  }
+  const sessionHeaders = () => session ? { 'X-LG-Session': session.sessionToken } : passcode ? { 'X-LG-Passcode': passcode } : {};
+  async function api(endpoint, data, signal, loginPasscode) {
     const url = new URL(bootstrapUrl);
     url.searchParams.set('api', endpoint);
-    const headers = sessionHeaders();
+    const headers = endpoint === 'login' ? { 'X-LG-Passcode': loginPasscode } : sessionHeaders();
     if (data !== undefined) headers['Content-Type'] = 'application/json';
     const response = await fetch(url, {
       method: data === undefined ? 'GET' : 'POST',
@@ -65,7 +122,7 @@
       body: data === undefined ? undefined : JSON.stringify(data), signal,
     });
     let payload;
-    try { payload = await response.json(); } catch { throw new Error('主控没有返回 JSON（HTTP ' + response.status + '）。请检查 Worker 路由。'); }
+    try { payload = await response.json(); } catch (e) { if (signal?.aborted) throw e; throw new Error('主控没有返回 JSON（HTTP ' + response.status + '）。请检查 Worker 路由。'); }
     if (!response.ok || payload.error) {
       const error = new Error(typeof payload.error === 'string' ? payload.error : '请求未完成（HTTP ' + response.status + '）。');
       error.status = response.status;
@@ -114,49 +171,122 @@
     stopRun(); resetResults(); $('nodeName').textContent = nodes.find((x) => x.id === $('nodes').value)?.name || '节点';
     refreshButtons();
   }
-  function lock(message) {
-    passcode = ''; $('pass').value = ''; initialized = false; nodes = []; shortcuts = [];
-    document.body.classList.add('locked');
-    $('scope').hidden = true; $('nodes').disabled = true;
-    $('nodes').replaceChildren(new Option('请先解锁', '')); $('nodeName').textContent = '节点';
-    $('presets').replaceChildren(); $('access').hidden = false; $('bootNotice').hidden = !message;
-    $('bootText').textContent = message || ''; $('retry').hidden = true; refreshButtons(); $('pass').focus();
+  // Never reveal protected content before bootstrap succeeds; this is also
+  // enforced by hidden/inert in the original HTML, before JavaScript executes.
+  let loadId = 0, authCtl = null;
+  function showGate() {
+    $('app').hidden = true; $('app').setAttribute('inert','');
+    $('scope').hidden = true; $('logout').hidden = true; $('gate').hidden = false;
+    initialized = false; stopRun(); refreshButtons();
   }
-  let loadId = 0;
-  async function load() {
+  function scrubApp() {
+    nodes = []; shortcuts = [];
+    $('nodeName').textContent = '节点'; $('nodes').replaceChildren(new Option('请先解锁', ''));
+    $('nodes').disabled = true; $('presets').replaceChildren();
+    $('target').value = ''; for (const key of Object.keys(drafts)) delete drafts[key];
+    $('nodeNotice').hidden = true; $('nodeNoticeText').textContent = '';
+    $('rememberNotice').hidden = true; $('rememberNotice').textContent = '';
+    resetResults();
+  }
+  function gateMessage(message, retry = false) {
+    $('bootNotice').hidden = !message; $('bootText').textContent = message || '';
+    $('retry').hidden = !retry;
+  }
+  function lock(message = '', discardStored = true) {
+    ++loadId; if (authCtl) authCtl.abort(); authCtl = null;
+    showGate(); clearSession(discardStored); scrubApp();
+    $('checking').hidden = true; $('access').hidden = false;
+    $('access').querySelector('button').disabled = false;
+    gateMessage(message); $('pass').focus();
+  }
+  function watchExpiry() {
+    clearTimeout(expiryTimer);
+    if (!session) return;
+    const remaining = session.expiresAt - Date.now();
+    if (remaining <= 0) { lock('登录会话已过期，请重新解锁。'); return; }
+    expiryTimer = setTimeout(watchExpiry, Math.min(remaining, 2147483647));
+  }
+  async function load(login) {
     const id = ++loadId;
+    if (authCtl) authCtl.abort();
+    const ctl = new AbortController(); authCtl = ctl;
+    showGate(); scrubApp(); gateMessage('');
+    $('checking').hidden = false; $('access').hidden = true;
+    $('checkingTitle').textContent = login ? '正在解锁面板' : '正在验证访问权限';
+    $('checkingText').textContent = '稍候片刻，正在连接 NodeGet 主控。';
     $('retry').disabled = true; $('access').querySelector('button').disabled = true;
-    const ctl = new AbortController();
     const timer = setTimeout(() => ctl.abort(), 15000);
+    let loggedIn = false;
     try {
+      if (login) {
+        const {code,remember} = login; // only the login request or explicit memory-only fallback uses the raw code
+        const data = await api('login', {remember}, ctl.signal, code); login.code = '';
+        if (id !== loadId) return;
+        clearSession(!remember);
+        if (validSession(data)) session = {sessionToken:data.sessionToken,expiresAt:data.expiresAt};
+        else if (data.sessionToken === null && data.expiresAt === null) passcode = code;
+        else throw new Error('主控未返回有效登录会话。');
+        rememberSession(remember); loggedIn = true;
+      }
+      if (session && !validSession(session)) clearSession();
       const data = await api('bootstrap', undefined, ctl.signal);
       if (id !== loadId) return;
-      if (!Array.isArray(data.nodes) || !Array.isArray(data.quickTargets)) throw new Error('面板配置格式不正确，未加载节点。');
+      if (!Array.isArray(data.nodes) || !Array.isArray(data.quickTargets) || typeof data.publicMode !== 'boolean')
+        throw new Error('面板配置格式不正确，未加载节点。');
+      if (data.publicMode) clearSession();
       nodes = data.nodes.filter((x) => x && typeof x.id === 'string' && typeof x.name === 'string');
       shortcuts = data.quickTargets.filter((x) => x && typeof x.target === 'string' && typeof x.label === 'string');
       $('nodes').replaceChildren(...nodes.map((x) => new Option(x.name, x.id)));
       if (nodes.some((x) => x.id === selectedNode)) $('nodes').value = selectedNode;
       if (!nodes.length) $('nodes').append(new Option('没有在线节点', ''));
-      $('nodes').disabled = !nodes.length; initialized = true; $('access').hidden = true;
-      document.body.classList.remove('locked');
+      $('nodes').disabled = !nodes.length;
       $('scope').textContent = data.publicMode ? '公开模式 · 仅限预设目标' : '口令模式 · 单目标诊断';
-      $('scope').hidden = false;
-      $('retry').hidden = false;
-      $('bootNotice').hidden = nodes.length > 0 && (!selectedNode || nodes.some((x) => x.id === selectedNode));
-      $('bootText').textContent = !nodes.length ? '当前没有可用的在线节点。' : '链接中的节点不在线，已选择可用节点。';
+      $('nodeNotice').hidden = nodes.length > 0 && (!selectedNode || nodes.some((x) => x.id === selectedNode));
+      $('nodeNoticeText').textContent = !nodes.length ? '当前没有可用的在线节点。' : '链接中的节点不在线，已选择可用节点。';
+      $('rememberNotice').hidden = !rememberMessage;
+      $('rememberNotice').textContent = rememberMessage;
       updateNode(); drawPresets();
+      if (session && !validSession(session)) { lock('登录会话已过期，请重新解锁。'); return; }
+      initialized = true; $('scope').hidden = false; $('logout').hidden = data.publicMode;
+      $('gate').hidden = true; $('app').removeAttribute('inert'); $('app').hidden = false;
+      refreshButtons(); watchExpiry();
+      if (login) $('nodes').focus();
     } catch (e) {
       if (id !== loadId) return;
-      if (e.status === 401) lock(passcode ? '口令未通过，请重试。' : '');
+      if (e.status === 401) lock(login ? '口令未通过或会话已失效，请重新解锁。' : session || passcode ? '登录会话已失效，请重新解锁。' : '');
       else {
-        $('bootNotice').hidden = false; $('retry').hidden = false;
-        $('bootText').textContent = e.name === 'AbortError' ? '加载节点超时。' : e.message;
-        initialized = false; $('nodes').disabled = true; refreshButtons();
+        const text = e.name === 'AbortError' ? '连接主控超时，请重试。' : e.message || '未能连接主控，请重试。';
+        if (login && !loggedIn) {
+          $('checking').hidden = true; $('access').hidden = false;
+          gateMessage(text); $('pass').focus();
+        } else {
+          $('checkingTitle').textContent = '暂时无法加载面板';
+          $('checkingText').textContent = '未完成访问验证。';
+          gateMessage(text, true);
+        }
       }
-    } finally { clearTimeout(timer); if (id === loadId) { $('access').querySelector('button').disabled = false; $('retry').disabled = false; } }
+    } finally { clearTimeout(timer); if (id === loadId) { authCtl = null; $('access').querySelector('button').disabled = false; $('retry').disabled = false; } }
   }
-  $('access').addEventListener('submit', (e) => { e.preventDefault(); passcode = $('pass').value; $('pass').value = ''; load(); });
-  $('retry').addEventListener('click', load);
+  $('access').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const code = $('pass').value, remember = $('remember').checked;
+    $('pass').value = ''; load({code,remember});
+  });
+  $('retry').addEventListener('click', () => load());
+  $('nodeRetry').addEventListener('click', () => load());
+  $('logout').addEventListener('click', () => lock('已退出登录。'));
+  // An explicit logout in another same-origin tab clears the remembered session
+  // locally as well. If storage is unavailable, the current page can still work.
+  window.addEventListener('storage', (event) => {
+    if (event.key !== storageKey || event.newValue !== null || !session) return;
+    try {
+      const old = JSON.parse(event.oldValue || 'null');
+      if (old?.sessionToken === session.sessionToken) lock('已退出登录。', false);
+    } catch { /* unrelated or malformed value */ }
+  });
+  // Back/forward cache restores a DOM snapshot; hide it before it can be saved.
+  window.addEventListener('pagehide', (event) => { if (event.persisted) showGate(); });
+  window.addEventListener('pageshow', (event) => { if (event.persisted) load(); });
   $('nodes').addEventListener('change', updateNode);
   function presetFor(value) {
     if (mode === 'http') return value;
@@ -454,7 +584,7 @@
     } catch (e) {
       if (active === job) {
         report = null; $('copybar').hidden = true; $('output').replaceChildren(idleState());
-        if (e.status === 401) lock('口令已失效，请重新解锁。');
+        if (e.status === 401) { lock('登录会话已失效，请重新解锁。'); return; }
         status(e.message || '未能完成诊断。',true);
       }
     } finally { clearTimeout(job.timer); if (active === job) { active = null; refreshButtons(); } }
@@ -493,5 +623,5 @@
       status('请复制下方已选中的报告。');
     }
   });
-  choose('ping',true); load();
+  choose('ping',true); restoreSession(); load();
 })();
