@@ -42,6 +42,29 @@ test('direct URL and iframe entry deliver the same standalone page with a hash-o
   assert(!/<script\s+src\b|<link\s+[^>]*rel=["']stylesheet/i.test(html));
 });
 
+test('HTML inlines the SVG favicon and Worker serves it for /favicon.ico and /favicon.svg', async () => {
+  const page = await worker.onRoute(new Request(base + '/'), env, ctx);
+  const html = await page.text();
+  const icon = /<link rel="icon" type="image\/svg\+xml" href="(data:image\/svg\+xml,[^"]+)">/.exec(html);
+  assert.ok(icon, 'standalone page must inline an SVG favicon data URI');
+  const csp = /<meta http-equiv="Content-Security-Policy" content="([^"]*)">/i.exec(html);
+  assert.ok(csp);
+  assert.match(csp[1], /(?:^|; )img-src 'self' data:(?:;|$)/);
+  const decoded = decodeURIComponent(icon[1].slice('data:image/svg+xml,'.length));
+  assert.match(decoded, /fill="#09090b"/);
+  assert.match(decoded, /stroke="#27272a"/);
+  assert.match(decoded, /stroke="#fafafa"/);
+  assert.match(decoded, /M7 17\.5h4\.2l2\.6-6\.4 3\.6 12\.2 2\.8-7\.4H25/);
+  secretFree(html + decoded);
+  for (const url of [base + '/favicon.ico', base + '/favicon.svg', 'https://lg.example/favicon.ico', 'https://lg.example/favicon.svg']) {
+    const r = await worker.onRoute(new Request(url), env, ctx);
+    assert.equal(r.status, 200, url);
+    assert.equal(r.headers.get('content-type'), 'image/svg+xml; charset=utf-8');
+    assert.equal(r.headers.get('cache-control'), 'public, max-age=86400');
+    assert.equal(await r.text(), decoded);
+  }
+});
+
 test('missing or wrong access passcode fails before any NodeGet RPC', async () => {
   const marker = 'unexpected-test-RPC';
   let calls = 0;

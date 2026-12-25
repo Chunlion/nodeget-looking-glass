@@ -3,10 +3,13 @@ import {diagnose,config,publicError,type Env} from './diagnostics';
 import {assertAccess,clientKey,Limits,SecurityError} from './security';
 import {TargetError} from './validators';
 import {renderPage} from './ui';
+import {FAVICON_SVG} from './ui/favicon';
 
 const limits=new Limits({perMinute:12,maxConcurrent:4,leaseMs:600_000});
 // NodeGet 0.6.0 forwards only an explicit response-header allowlist.
 const common={'cache-control':'no-store'};
+const faviconHeaders={'cache-control':'public, max-age=86400','content-type':'image/svg+xml; charset=utf-8'};
+function isFaviconPath(path:string){return path.endsWith('/favicon.svg')||path.endsWith('/favicon.ico');}
 function json(value:unknown,status=200){
   return new Response(JSON.stringify(value),{status,headers:{...common,'content-type':'application/json; charset=utf-8'}});
 }
@@ -35,6 +38,8 @@ async function bootstrap(env:Env){
 async function onRoute(req:Request,env:Env,_ctx:unknown):Promise<Response>{
   try{
     const url=new URL(req.url),api=url.searchParams.get('api'),method=req.method.toUpperCase();
+    if((method==='GET'||method==='HEAD')&&isFaviconPath(url.pathname))
+      return new Response(method==='HEAD'?null:FAVICON_SVG,{headers:faviconHeaders});
     if(!api){
       if(method!=='GET'&&method!=='HEAD')return json({error:'仅支持 GET / HEAD。'},405);
       return new Response(method==='HEAD'?null:renderPage(),{headers:{...common,'content-type':'text/html; charset=utf-8'}});

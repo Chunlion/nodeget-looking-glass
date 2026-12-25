@@ -1037,9 +1037,10 @@ var renderPage = () => `<!doctype html>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="color-scheme" content="light dark">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-lRcoKiSsQNtWAco6LKyYGuEOhGEhufKXZuejit0YHo0='; style-src 'sha256-7Gt3/nCOHIt7dX2ODbugSN473Ka0dSyK0uXFNJkbEtA='; connect-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-lRcoKiSsQNtWAco6LKyYGuEOhGEhufKXZuejit0YHo0='; style-src 'sha256-7Gt3/nCOHIt7dX2ODbugSN473Ka0dSyK0uXFNJkbEtA='; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'">
   <meta name="referrer" content="no-referrer">
   <title>Looking Glass · NodeGet</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2032%2032%22%3E%3Crect%20x%3D%221.5%22%20y%3D%221.5%22%20width%3D%2229%22%20height%3D%2229%22%20rx%3D%227%22%20fill%3D%22%2309090b%22%20stroke%3D%22%2327272a%22%2F%3E%3Cpath%20d%3D%22M7%2017.5h4.2l2.6-6.4%203.6%2012.2%202.8-7.4H25%22%20fill%3D%22none%22%20stroke%3D%22%23fafafa%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%2F%3E%3C%2Fsvg%3E">
   <style>:root{color-scheme:light;--bg:#fafafa;--card:#fff;--field:#f4f4f5;--inset:#f4f4f5;--border:#e4e4e7;--hair:#e4e4e7;--ink:#09090b;--muted:#71717a;--sub:#a1a1aa;--btn:#09090b;--btn-ink:#fff;--btn-hover:#27272a;--tab:#f4f4f5;--tab-on:#18181b;--tab-on-ink:#fafafa;--ok:#16a34a;--ok-bg:#f0fdf4;--warn:#b45309;--warn-bg:#fffbeb;--bad:#be123c;--bad-bg:#fff1f2;--fast:#15803d;--medium:#b45309;--slow:#c2410c;--timeout:#a1a1aa;--bar:#e4e4e7;--sans:-apple-system,BlinkMacSystemFont,"Inter","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;--mono:"JetBrains Mono","SF Mono","Fira Code",ui-monospace,SFMono-Regular,Menlo,monospace}
 @media (prefers-color-scheme:dark){:root:not([data-theme]){color-scheme:dark;--bg:#09090b;--card:#0f0f12;--field:#111114;--inset:#09090b;--border:rgba(255,255,255,.08);--hair:rgba(255,255,255,.08);--ink:#fafafa;--muted:#a1a1aa;--sub:#71717a;--btn:#fafafa;--btn-ink:#09090b;--btn-hover:#e4e4e7;--tab:transparent;--tab-on:#27272a;--tab-on-ink:#fafafa;--ok:#4ade80;--ok-bg:rgba(74,222,128,.08);--warn:#fbbf24;--warn-bg:rgba(251,191,36,.08);--bad:#fb7185;--bad-bg:rgba(251,113,133,.1);--fast:#4ade80;--medium:#fbbf24;--slow:#fb923c;--timeout:#71717a;--bar:#27272a}}
 :root[data-theme=light]{color-scheme:light;--bg:#fafafa;--card:#fff;--field:#f4f4f5;--inset:#f4f4f5;--border:#e4e4e7;--hair:#e4e4e7;--ink:#09090b;--muted:#71717a;--sub:#a1a1aa;--btn:#09090b;--btn-ink:#fff;--btn-hover:#27272a;--tab:#f4f4f5;--tab-on:#18181b;--tab-on-ink:#fafafa;--ok:#16a34a;--ok-bg:#f0fdf4;--warn:#b45309;--warn-bg:#fffbeb;--bad:#be123c;--bad-bg:#fff1f2;--fast:#15803d;--medium:#b45309;--slow:#c2410c;--timeout:#a1a1aa;--bar:#e4e4e7}
@@ -1613,9 +1614,16 @@ var renderPage = () => `<!doctype html>
 </html>
 `;
 
+// src/ui/favicon.ts
+var FAVICON_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect x="1.5" y="1.5" width="29" height="29" rx="7" fill="#09090b" stroke="#27272a"/><path d="M7 17.5h4.2l2.6-6.4 3.6 12.2 2.8-7.4H25" fill="none" stroke="#fafafa" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+
 // src/worker.ts
 var limits = new Limits({ perMinute: 12, maxConcurrent: 4, leaseMs: 6e5 });
 var common = { "cache-control": "no-store" };
+var faviconHeaders = { "cache-control": "public, max-age=86400", "content-type": "image/svg+xml; charset=utf-8" };
+function isFaviconPath(path) {
+  return path.endsWith("/favicon.svg") || path.endsWith("/favicon.ico");
+}
 function json2(value, status = 200) {
   return new Response(JSON.stringify(value), { status, headers: { ...common, "content-type": "application/json; charset=utf-8" } });
 }
@@ -1665,6 +1673,8 @@ async function bootstrap(env) {
 async function onRoute(req, env, _ctx) {
   try {
     const url = new URL(req.url), api = url.searchParams.get("api"), method = req.method.toUpperCase();
+    if ((method === "GET" || method === "HEAD") && isFaviconPath(url.pathname))
+      return new Response(method === "HEAD" ? null : FAVICON_SVG, { headers: faviconHeaders });
     if (!api) {
       if (method !== "GET" && method !== "HEAD") return json2({ error: "仅支持 GET / HEAD。" }, 405);
       return new Response(method === "HEAD" ? null : renderPage(), { headers: { ...common, "content-type": "text/html; charset=utf-8" } });
