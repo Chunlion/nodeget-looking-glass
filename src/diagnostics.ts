@@ -2,7 +2,7 @@ import {NodeGet,NodeGetError} from './nodeget';
 import {Limits,SecurityError} from './security';
 import {normalizeHost,parseHostPort,parseHttpTarget,resolvePublic,isPublicIP,asDomain,RESOLVERS,TargetError} from './validators';
 import {parseCurl,summarizePing,parseNativePing,parseNativeTcp,parseDig,parseNativeDns,compareDns,parseNexttrace,parseMtr,parseTraceroute,asnBadge,normalizeAsn,type TraceHop,type DnsSource} from './parsers';
-export type Env = {NODEGET_TOKEN?:string;NODEGET_AGENT_UUIDS?:string;ONLINE_WINDOW_MS?:string;ACCESS_PASSCODE?:string;SESSION_SECRET?:string;SESSION_TTL_DAYS?:string;QUICK_TARGETS?:string;CARRIER_TARGETS?:string;PUBLIC_TCP_PORTS?:string;ASN_ENRICHMENT?:string};
+export type Env = {NODEGET_TOKEN?:string;NODEGET_AGENT_UUIDS?:string;ONLINE_WINDOW_MS?:string;ACCESS_PASSCODE?:string;SESSION_SECRET?:string;SESSION_TTL_DAYS?:string;PEER_TARGETS?:string;QUICK_TARGETS?:string;CARRIER_TARGETS?:string;PUBLIC_TCP_PORTS?:string;ASN_ENRICHMENT?:string};
 type Preset={label:string,target:string};
 const quick:Preset[]=[
   {label:'Cloudflare',target:'1.1.1.1'},{label:'OpenAI',target:'chatgpt.com'},{label:'Netflix',target:'www.netflix.com'},
@@ -35,7 +35,7 @@ export function publicError(e:unknown):{status:number,error:string}{
       NATIVE_DISABLED:[403,'节点未允许此类原生诊断任务。'], PROBE_FAILED:[422,'目标未响应或拒绝连接。'], EXECUTE_DISABLED:[403,'节点未允许执行工具；请检查 allow_task_type 或 allow_execute。'], EXECUTE_DENIED:[403,'Token 未授权创建 execute 任务。'], TOOL_DENIED:[403,'节点诊断工具权限不足。'], TOOL_TIMEOUT:[504,'节点诊断工具超时；没有重复下发。'],
       TOOL_MISSING:[422,'节点未安装所需工具。'], CONFIG:[503,'Worker 配置不完整，请检查 Token 及环境变量。'], TARGET_DENIED:[403,'节点或目标未获允许。'], TOOL_UNAVAILABLE:[422,'节点未安装所需工具，或此工具无法启动。'], TOOL_FAILED:[422,'诊断工具未正常完成。'],
       TIMEOUT:[504,'等待节点返回结果超时；没有重复下发。'], NODE_OFFLINE:[409,'节点不在线或没有订阅任务。'],
-      QUEUE_FULL:[429,'节点队列已满，请稍后再试。'],RPC_DENIED:[503,'NodeGet 拒绝此操作，请管理员检查 Token 的权限。'],
+      QUEUE_FULL:[429,'节点队列已满，请稍后再试。'],RPC_DENIED:[503,'NodeGet 拒绝此操作，请管理员检查 Token 的权限。'],IP_DENIED:[503,'Token 未授权目标探针的 Task Create/Read (ip)；请检查权限或配置 PEER_TARGETS。'],
       BAD_RESPONSE:[502,'NodeGet 返回了无法识别的数据。'],DATA_TRUNCATED:[502,'节点输出被截断。']};
     const [status,error]=map[e.code]??[502,'NodeGet 未完成此任务，请检查节点及服务端记录。'];return {status,error};
   }
@@ -94,6 +94,12 @@ async function enrich(hops:TraceHop[],enabled:boolean):Promise<void>{
 }
 // Actual task throughput across all callers in this Worker runtime, independent of concurrent slots.
 const taskRate=new Limits({perMinute:90});
+/** Shared by diagnostic and peer IP submissions; quota includes failed attempts. */
+export function acquireTaskSlot(limits:Limits):()=>void{
+  const release=limits.acquire();
+  try{taskRate.charge('shared');}catch{release();throw new SecurityError(429,'探针任务达到全局每分钟配额，请稍后再试。');}
+  return release;
+}
 export async function diagnose(raw:unknown,env:Env,client:Port,limits:Limits,lookup?:(host:string)=>Promise<string[]>){
   const input=parseInput(raw),{node,mode,target}=input,options=config(env);
   const allow=new Set([...options.quickTargets,...options.carriers].map(p=>p.target));
@@ -109,8 +115,7 @@ export async function diagnose(raw:unknown,env:Env,client:Port,limits:Limits,loo
   async function send(task:Task,ms=12_000):Promise<unknown>{
     const remain=deadline-Date.now();if(remain<1200)throw new SecurityError(504,'诊断已达到总时限。');
     if(++taskCount>64)throw new SecurityError(429,'单次诊断任务数已达上限。');
-    const release=limits.acquire();
-    try{taskRate.charge('shared');}catch{release();throw new SecurityError(429,'探针任务达到全局每分钟配额，请稍后再试。');}
+    const release=acquireTaskSlot(limits);
     try{const v=await client.runTask(node,task,Math.min(ms,remain));release();return v;}
     catch(e){if(hasCode(e,'PROBE_FAILED','NATIVE_DISABLED','EXECUTE_DISABLED','EXECUTE_DENIED','TOOL_DENIED','TOOL_TIMEOUT','TOOL_UNAVAILABLE','TOOL_MISSING','TOOL_FAILED','DATA_TRUNCATED','NODE_OFFLINE','QUEUE_FULL','TASK_FAILED'))release();throw e;}
   }

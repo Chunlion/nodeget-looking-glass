@@ -1,13 +1,14 @@
 /** Wire reference: https://nodeget.com/api/task/crud and /api/js_worker/injected.
  * This module is private to the Worker. It is not a generic RPC or command endpoint.
  */
-import type {AgentNode,NodeGetEnv,NodeGetRpc,TaskInput,TaskKind,TaskValues} from './types';
-import {asDomain,isPublicIP,parseHostPort,RESOLVERS} from './validators';
+import type {AgentIpResult,AgentNode,NodeGetEnv,NodeGetRpc,TaskInput,TaskKind,TaskValues} from './types';
+import {canonicalPeer,asDomain,isPublicIP,parseHostPort,RESOLVERS} from './validators';
 
 const messages = {
   CONFIG:'检查 NodeGet Worker 环境配置。',
   TARGET_DENIED:'目标、节点或任务类型未获允许。',
   RPC_DENIED:'NodeGet Token 缺少此次操作所需的权限。',
+  IP_DENIED:'NodeGet Token 未授权读取探针公网 IP。',
   RPC_ERROR:'NodeGet 调用失败。',
   BAD_RESPONSE:'NodeGet 返回了不符合接口规范的数据。',
   NODE_OFFLINE:'节点未连接任务通道。',
@@ -43,17 +44,19 @@ function listConfig(raw:unknown):Set<string>|null{
 }
 interface Clock {now():number;sleep(ms:number):Promise<void>}
 const clock:Clock={now:()=>Date.now(),sleep:ms=>new Promise(r=>setTimeout(r,ms))};
-function rpcFailure(obj:Record<string,unknown>,creatingExecute:boolean):never {
+function rpcFailure(obj:Record<string,unknown>,creatingExecute:boolean,blockingIp:boolean):never {
   const code=obj.code??obj.error_id;
   // Do not surface messages from an external API; some errors echo request parameters.
   const text=String(obj.message??obj.error_message??'').slice(0,2000);
+  if(blockingIp&&code===102&&/Missing Task Create or Read \(ip\) permission for this Agent/i.test(text))return fail('IP_DENIED');
+  if(blockingIp&&/\bTask \d+ timed out after \d+ms\b/i.test(text))return fail('TIMEOUT');
   if(creatingExecute&&code===102&&/Missing Task Create \(execute\) permission for this Agent/i.test(text))return fail('EXECUTE_DENIED');
   if(code===102||/permission denied|insufficient permissions/i.test(text))return fail('RPC_DENIED');
   if(/task queue is full/i.test(text))return fail('QUEUE_FULL');
   if(/not connected/i.test(text))return fail('NODE_OFFLINE');
   return fail('RPC_ERROR');
 }
-function failure(k:TaskKind,error:unknown):never {
+function failure(k:TaskKind|'ip',error:unknown):never {
   const msg=typeof error==='string'?error.slice(0,4096):'';
   if(/task not allowed/i.test(msg))return fail(k==='execute'?'EXECUTE_DISABLED':'NATIVE_DISABLED');
   if(k==='execute'){
@@ -125,9 +128,10 @@ export class NodeGet {
     try{obj=await this.rpc(method,{...params,token:this.env.NODEGET_TOKEN});}catch(e){if(e instanceof NodeGetError)throw e;return fail('RPC_ERROR');}
     if(!record(obj))return fail('BAD_RESPONSE');
     const creatingExecute=method==='task_create_task'&&record(params.task_type)&&Object.hasOwn(params.task_type,'execute');
-    if(record(obj.error))return rpcFailure(obj.error,creatingExecute);
+    const blockingIp=method==='task_create_task_blocking'&&params.task_type==='ip';
+    if(record(obj.error))return rpcFailure(obj.error,creatingExecute,blockingIp);
     if(!Object.hasOwn(obj,'result'))return fail('BAD_RESPONSE');
-    if(record(obj.result)&&typeof obj.result.error_id==='number')return rpcFailure(obj.result,creatingExecute);
+    if(record(obj.result)&&typeof obj.result.error_id==='number')return rpcFailure(obj.result,creatingExecute,blockingIp);
     return obj.result;
   }
   async listNodes():Promise<AgentNode[]>{
@@ -165,6 +169,30 @@ export class NodeGet {
       }
     }
     return nodes;
+  }
+  /**
+   * Match 0.6.0 Dashboard's unit-enum "ip" task. The normal task_query type
+   * filter is not reliable for the unit variant in SQLite; one bounded blocking
+   * submission is the official native workflow. Never re-submit on timeout.
+   */
+  async lookupAgentIP(id:string):Promise<AgentIpResult>{
+    if(!uuid(id)||(this.ids&&!this.ids.has(id.toLowerCase())))return fail('TARGET_DENIED');
+    const r=await this.call('task_create_task_blocking',{target_uuid:id,task_type:'ip',timeout_ms:8000});
+    if(!record(r)||!uuid(r.agent_uuid)||r.agent_uuid.toLowerCase()!==id.toLowerCase()||
+       typeof r.task_id!=='number'||!Number.isSafeInteger(r.task_id)||r.task_id<1||
+       !numeric(r.timestamp)||typeof r.task_token!=='string'||!r.task_token||r.task_token.length>4096||
+       typeof r.success!=='boolean')return fail('BAD_RESPONSE');
+    if(r.success===false)return failure('ip',r.error_message);
+    if(!record(r.task_event_result)||Object.keys(r.task_event_result).length!==1)return fail('BAD_RESPONSE');
+    const pair=r.task_event_result.ip;
+    if(!Array.isArray(pair)||pair.length!==2)return fail('BAD_RESPONSE');
+    for(let i=0;i<2;i++){
+      const v:unknown=pair[i];
+      if(v!==null&&(typeof v!=='string'||v.includes(':')!==(i===1)||!canonicalPeer(v)))return fail('BAD_RESPONSE');
+    }
+    // Private/special addresses may be legitimate Agent reports. The peer API
+    // discards them, preserving a separately validated public other family.
+    return [pair[0],pair[1]];
   }
   async runTask<K extends TaskKind>(id:string, task:{[P in K]:import('./types').TaskArgs[P]}, timeoutMs?:number):Promise<TaskValues[K]>;
   async runTask(id:string,task:TaskInput,timeoutMs?:number):Promise<TaskValues[TaskKind]>;

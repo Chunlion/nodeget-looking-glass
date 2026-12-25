@@ -17,6 +17,8 @@
 | DNS | 固定五个公共解析器查询 A/AAAA、比较答案和 TTL | 改用原生 `dns`，TTL 显示未知 |
 | 三网连测 | 深圳、上海、北京的电信 / 联通 / 移动参考 IP，有限并发 Ping 和路径摘要 | 无执行权限时仍展示 Ping，路径不可用时明示 |
 
+启用口令后，可直接选择另一台在线探针作为 HTTP、Ping、Traceroute 或 TCP 的目标，并切换 IPv4/IPv6、交换检测方向，无需手输地址。
+
 ## 构建
 
 需要 Node.js 22.18+。
@@ -73,6 +75,7 @@ handle @lookingGlass {
 | `ACCESS_PASSCODE` | 不设置时为公开模式，仅支持管理员预设目标与端口；设置后要求认证，可诊断严格校验的单个公网目标。通过 HTTPS 使用强随机口令 |
 | `SESSION_TTL_DAYS` | 记住登录的有效期，默认 `7` 天，可设置 `1`–`30` 天（固定期限，刷新不延长）。不记住时会话仅保存在当前页面，最多 8 小时 |
 | `SESSION_SECRET` | 可选独立签名密钥，使用 `openssl rand -hex 32` 生成。默认利用 NodeGet 原生高熵 Token 派生签名密钥；若使用用户名密码或非原生格式 Token，不设置此项则只能在当前页面使用口令 |
+| `PEER_TARGETS` | 可选 JSON 字符串，按探针 UUID 指定公网入站地址，格式见下方。仅口令模式可用，优先使用配置地址 |
 | `QUICK_TARGETS` | JSON 字符串数组，格式 `[{"label":"Cloudflare","target":"1.1.1.1"}]`；默认 Cloudflare、OpenAI、Netflix、安徽联通、深圳联通、深圳移动 |
 | `CARRIER_TARGETS` | 同上格式；默认九个深圳/上海/北京三网参考地址，可按运营权和用途替换 |
 | `PUBLIC_TCP_PORTS` | `80,443`；公开 HTTP 也使用此端口限制，且只允许根路径 |
@@ -83,6 +86,33 @@ handle @lookingGlass {
 页面加载时先验证会话，再展示认证状态。启用口令时，登录接口通过 `X-LG-Passcode` 验证一次并返回有固定过期时间的 HMAC-SHA256 签名会话，后续请求由 Worker 验证 `X-LG-Session`。勾选「记住登录」时只保存该会话及有效期到浏览器的 localStorage；原始口令、NodeGet Token 和签名密钥不会持久化到浏览器。不勾选、浏览器阻止本地存储或未配置有效签名密钥时，认证仅在当前页面有效。公开面板不需要登录。
 
 退出清除本机相应会话；此为无状态 bearer 凭证，若已被复制，仅在过期或管理员修改口令、NodeGet Token、签名密钥、Worker 名称或会话期限后整体失效。它不是 HttpOnly Cookie，同源脚本能够读取浏览器存储；记住登录仅在 HTTPS 页面有效；HTTP 页面只支持临时会话。共享设备不要勾选记住登录，建议用独立 HTTPS 域名并只允许可信 Dashboard 嵌入，不记录凭证头或登录响应体。
+
+### 探针之间互测
+
+先选发起诊断的探针，再在目标栏选择另一台在线且已授权的探针。查询返回公网地址后，可切换 IPv4/IPv6 或交换源与目标；仍需点击「开始诊断」才会发起网络测试。HTTP、Ping、Traceroute、TCP 支持此入口；DNS 和三网预设不受影响。公开模式不显示该功能，也不会返回探针地址。
+
+有两种获取目标地址的方式：
+
+- **自动获取**：复用 NodeGet 0.6.0 原生 `ip` Task，选择目标时才下发一次，不在加载页面时批量查询。为要作为目标的探针增加 Token 最小权限：
+
+  ```json
+  {
+    "scopes": [{"agent_uuid": "00000000-0000-0000-0000-000000000001"}],
+    "permissions": [{"task": {"create": "ip"}}, {"task": {"read": "ip"}}]
+  }
+  ```
+
+  将示例 UUID 替换为授权目标，并把该权限块添加到原 Token 的 `token_limit`，无需全局授权。在对应 Agent 的非空 `allow_task_type` 列表中追加 `"ip"`（保留其他任务）；若使用旧布尔开关则设置 `allow_ip = true`。原生任务通过 Agent 配置的 Cloudflare/ipinfo 查询其公网**出口**地址；NAT、代理或端口映射可能使出口地址不可入站，不能据此保证对方可达。
+
+- **固定地址**：在 Worker env 配置 `PEER_TARGETS`（JSON 字符串，仅接受字面公网 IPv4/IPv6，至少一个有效地址）。下例里的 UUID 和地址是待替换的格式占位符：
+
+  ```json
+  {
+    "PEER_TARGETS": "{\"00000000-0000-0000-0000-000000000001\":{\"ipv4\":\"REPLACE_WITH_PUBLIC_IPV4\",\"ipv6\":\"REPLACE_WITH_PUBLIC_IPV6\"}}"
+  }
+  ```
+
+  可以只写 `ipv4` 或 `ipv6`。该节点使用配置地址，无需额外 `ip` 权限或查询第三方；尤其适合需要指定实际公网入站地址的 NAT 节点。目标仍必须是当前可见、在线且授权的另一探针，不能借配置绕过校验。
 
 预设仅用于低频、获授权的网络诊断，不代表这些 IP 的地域和服务持续不变，也不保证响应 ICMP。启用公开面板前请确认目标与节点均适合对外探测。默认地址及来源见 [参考目标](docs/targets.md)。
 
@@ -103,7 +133,7 @@ allow_task_type = ["ping", "tcp_ping", "dns", "execute"]
 - 目标白名单语法、IPv4/IPv6 公网地址过滤、A/AAAA 全量检查和固定 IP 连接；不接受用户命令、地址范围、任意 DNS 服务器、URL 凭证或跟随重定向。curl 使用结构化 `cmd + args`，禁用环境代理和默认配置，保留原始 Host/SNI。
 - NodeGet 原生 `http_ping` 的 URL 接口无法固定连接地址，也无法禁止重定向。当前上游实现会跟随重定向，因此不用于安全降级；无 curl 时只展示 TCP 连通和握手延迟，不编造 HTTP 阶段。
 - 独立 DNS 查询耗时与 curl 的连接阶段分开；TTFB / curl 总耗时不含前置 DNS 查询，无法取得的值显示未知。原生 ping 返回单个 RTT，丢包率由多个独立任务的明确探测结果计算；任务队列/服务故障不当作线路丢包。DNS 答案不同可能是 CDN、地域策略或 TTL 的正常差异，不能据此断定污染；ASN 不能单独证明精品线路。
-- 每个 Worker runtime 默认每个 TCP 对端每分钟 12 个请求额度（一次三网连测计 6），最多 4 个在途 Agent Task、全 runtime 每分钟最多 90 次任务下发、单次诊断最多 64 个 Task；超时未确认结束的任务保留至本次下发后 10 分钟（参考 Agent 外层任务超时），不会保证取消已经发出的任务。NodeGet 注入的 `NG-Connecting-IP` 是 TCP 对端，反向代理在本机时，该地址通常是 127.0.0.1，所有访客共用一个桶；不信任任意 XFF。runtime 清理、更新、重启和多主控不共享内存计数；公网生产部署应另加可信入口限流、请求超时与出站网络隔离，限制真实探针权限。
+- 每个 Worker runtime 默认每个 TCP 对端每分钟 12 个请求额度（一次三网连测计 6），最多 4 个在途 Agent Task、全 runtime 每分钟最多 90 次任务下发（含互测地址查询）、单次诊断最多 64 个 Task；超时未确认结束的任务保留至本次下发后 10 分钟（参考 Agent 外层任务超时），不会保证取消已经发出的任务；地址查询超时也不自动重复下发。NodeGet 注入的 `NG-Connecting-IP` 是 TCP 对端，反向代理在本机时，该地址通常是 127.0.0.1，所有访客共用一个桶；不信任任意 XFF。runtime 清理、更新、重启和多主控不共享内存计数；公网生产部署应另加可信入口限流、请求超时与出站网络隔离，限制真实探针权限。
 - NodeGet 0.6.0 仅允许 Worker 的八种响应头：`content-type`、`content-length`、`cache-control`、`last-modified`、`etag` 和三种 `access-control-allow-*`（origin、methods、headers）；不转发 `Set-Cookie`、CSP、`X-Content-Type-Options` 或 `Retry-After`。因此使用 JSON 响应签发的 Header 会话而非 Cookie；CSP 的脚本和样式 hash 由构建写入 HTML meta。
 - 不在 HTML、客户端 JS 或错误详情输出 NodeGet Token、Task Token 或 Agent 私有配置。只提供固定诊断 API，不提供通用 RPC/执行接口；保护模式下禁用 `onCall`（NodeGet 可能记录 RPC 参数，避免将口令存入日志），公开模式可用 `onCall({action:"bootstrap"}, env, ctx)` 或 `onCall({action:"run",input:{node,mode,target}}, env, ctx)`，限制和 HTTP 入口相同。第三方 ASN 补全默认关闭。
 

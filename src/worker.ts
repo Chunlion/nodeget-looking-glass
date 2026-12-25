@@ -1,4 +1,5 @@
 import {NodeGet} from './nodeget';
+import {resolvePeer} from './peer';
 import {diagnose,config,publicError,type Env} from './diagnostics';
 import {assertAccess,issueSession,clientKey,Limits,SecurityError} from './security';
 import {TargetError} from './validators';
@@ -44,7 +45,7 @@ async function onRoute(req:Request,env:Env,_ctx:unknown):Promise<Response>{
       if(method!=='GET'&&method!=='HEAD')return json({error:'仅支持 GET / HEAD。'},405);
       return new Response(method==='HEAD'?null:renderPage(),{headers:{...common,'content-type':'text/html; charset=utf-8'}});
     }
-    if(api!=='bootstrap'&&api!=='run'&&api!=='login')return json({error:'接口不存在。'},404);
+    if(api!=='bootstrap'&&api!=='run'&&api!=='login'&&api!=='peer')return json({error:'接口不存在。'},404);
     const expected=api==='bootstrap'?'GET':'POST';
     if(method!==expected)return json({error:'请求方式错误。'},405);
     limits.charge(clientKey(req));
@@ -55,6 +56,10 @@ async function onRoute(req:Request,env:Env,_ctx:unknown):Promise<Response>{
     }
     assertAccess(req,env,_ctx);
     if(api==='bootstrap')return json(await bootstrap(env));
+    if(api==='peer'){
+      if(!env.ACCESS_PASSCODE)throw new SecurityError(403,'公开模式不提供探针互测地址。');
+      return json(await resolvePeer(await body(req),env,new NodeGet(env),limits));
+    }
     const input=await body(req);
     if(input.mode==='carriers')limits.charge(clientKey(req),Date.now(),5);
     return json({result:await diagnose(input,env,new NodeGet(env),limits)});

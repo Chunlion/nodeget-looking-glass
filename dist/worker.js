@@ -179,6 +179,7 @@ var messages = {
   CONFIG: "检查 NodeGet Worker 环境配置。",
   TARGET_DENIED: "目标、节点或任务类型未获允许。",
   RPC_DENIED: "NodeGet Token 缺少此次操作所需的权限。",
+  IP_DENIED: "NodeGet Token 未授权读取探针公网 IP。",
   RPC_ERROR: "NodeGet 调用失败。",
   BAD_RESPONSE: "NodeGet 返回了不符合接口规范的数据。",
   NODE_OFFLINE: "节点未连接任务通道。",
@@ -223,9 +224,11 @@ function listConfig(raw) {
   return new Set(a.map((s) => s.toLowerCase()));
 }
 var clock = { now: () => Date.now(), sleep: (ms2) => new Promise((r) => setTimeout(r, ms2)) };
-function rpcFailure(obj, creatingExecute) {
+function rpcFailure(obj, creatingExecute, blockingIp) {
   const code = obj.code ?? obj.error_id;
   const text = String(obj.message ?? obj.error_message ?? "").slice(0, 2e3);
+  if (blockingIp && code === 102 && /Missing Task Create or Read \(ip\) permission for this Agent/i.test(text)) return fail("IP_DENIED");
+  if (blockingIp && /\bTask \d+ timed out after \d+ms\b/i.test(text)) return fail("TIMEOUT");
   if (creatingExecute && code === 102 && /Missing Task Create \(execute\) permission for this Agent/i.test(text)) return fail("EXECUTE_DENIED");
   if (code === 102 || /permission denied|insufficient permissions/i.test(text)) return fail("RPC_DENIED");
   if (/task queue is full/i.test(text)) return fail("QUEUE_FULL");
@@ -316,9 +319,10 @@ var NodeGet = class {
     }
     if (!record(obj)) return fail("BAD_RESPONSE");
     const creatingExecute = method === "task_create_task" && record(params.task_type) && Object.hasOwn(params.task_type, "execute");
-    if (record(obj.error)) return rpcFailure(obj.error, creatingExecute);
+    const blockingIp = method === "task_create_task_blocking" && params.task_type === "ip";
+    if (record(obj.error)) return rpcFailure(obj.error, creatingExecute, blockingIp);
     if (!Object.hasOwn(obj, "result")) return fail("BAD_RESPONSE");
-    if (record(obj.result) && typeof obj.result.error_id === "number") return rpcFailure(obj.result, creatingExecute);
+    if (record(obj.result) && typeof obj.result.error_id === "number") return rpcFailure(obj.result, creatingExecute, blockingIp);
     return obj.result;
   }
   async listNodes() {
@@ -354,6 +358,25 @@ var NodeGet = class {
       }
     }
     return nodes;
+  }
+  /**
+   * Match 0.6.0 Dashboard's unit-enum "ip" task. The normal task_query type
+   * filter is not reliable for the unit variant in SQLite; one bounded blocking
+   * submission is the official native workflow. Never re-submit on timeout.
+   */
+  async lookupAgentIP(id) {
+    if (!uuid(id) || this.ids && !this.ids.has(id.toLowerCase())) return fail("TARGET_DENIED");
+    const r = await this.call("task_create_task_blocking", { target_uuid: id, task_type: "ip", timeout_ms: 8e3 });
+    if (!record(r) || !uuid(r.agent_uuid) || r.agent_uuid.toLowerCase() !== id.toLowerCase() || typeof r.task_id !== "number" || !Number.isSafeInteger(r.task_id) || r.task_id < 1 || !numeric(r.timestamp) || typeof r.task_token !== "string" || !r.task_token || r.task_token.length > 4096 || typeof r.success !== "boolean") return fail("BAD_RESPONSE");
+    if (r.success === false) return failure("ip", r.error_message);
+    if (!record(r.task_event_result) || Object.keys(r.task_event_result).length !== 1) return fail("BAD_RESPONSE");
+    const pair = r.task_event_result.ip;
+    if (!Array.isArray(pair) || pair.length !== 2) return fail("BAD_RESPONSE");
+    for (let i = 0; i < 2; i++) {
+      const v = pair[i];
+      if (v !== null && (typeof v !== "string" || v.includes(":") !== (i === 1) || !canonicalPeer(v))) return fail("BAD_RESPONSE");
+    }
+    return [pair[0], pair[1]];
   }
   async runTask(id, task, timeoutMs = 15e3) {
     if (!uuid(id) || this.ids && !this.ids.has(id.toLowerCase())) return fail("TARGET_DENIED");
@@ -1262,6 +1285,7 @@ function publicError(e) {
       NODE_OFFLINE: [409, "节点不在线或没有订阅任务。"],
       QUEUE_FULL: [429, "节点队列已满，请稍后再试。"],
       RPC_DENIED: [503, "NodeGet 拒绝此操作，请管理员检查 Token 的权限。"],
+      IP_DENIED: [503, "Token 未授权目标探针的 Task Create/Read (ip)；请检查权限或配置 PEER_TARGETS。"],
       BAD_RESPONSE: [502, "NodeGet 返回了无法识别的数据。"],
       DATA_TRUNCATED: [502, "节点输出被截断。"]
     };
@@ -1348,6 +1372,16 @@ async function enrich(hops, enabled) {
   });
 }
 var taskRate = new Limits({ perMinute: 90 });
+function acquireTaskSlot(limits2) {
+  const release = limits2.acquire();
+  try {
+    taskRate.charge("shared");
+  } catch {
+    release();
+    throw new SecurityError(429, "探针任务达到全局每分钟配额，请稍后再试。");
+  }
+  return release;
+}
 async function diagnose(raw, env, client, limits2, lookup) {
   const input = parseInput(raw), { node, mode, target } = input, options = config(env);
   const allow = new Set([...options.quickTargets, ...options.carriers].map((p) => p.target));
@@ -1365,13 +1399,7 @@ async function diagnose(raw, env, client, limits2, lookup) {
     const remain = deadline - Date.now();
     if (remain < 1200) throw new SecurityError(504, "诊断已达到总时限。");
     if (++taskCount > 64) throw new SecurityError(429, "单次诊断任务数已达上限。");
-    const release = limits2.acquire();
-    try {
-      taskRate.charge("shared");
-    } catch {
-      release();
-      throw new SecurityError(429, "探针任务达到全局每分钟配额，请稍后再试。");
-    }
+    const release = acquireTaskSlot(limits2);
     try {
       const v = await client.runTask(node, task, Math.min(ms2, remain));
       release();
@@ -1507,6 +1535,68 @@ async function diagnose(raw, env, client, limits2, lookup) {
   return { mode, node, target: host, ip, ...await trace(ip) };
 }
 
+// src/peer.ts
+var uuid2 = (value) => typeof value === "string" && value.length === 36 && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(value);
+var record3 = (o) => !!o && typeof o === "object" && !Array.isArray(o);
+function publicLiteral(v, ipv62) {
+  return typeof v === "string" && v.includes(":") === ipv62 && isPublicIP(v) ? normalizeHost(v) : null;
+}
+function overrides(raw) {
+  const map = /* @__PURE__ */ new Map();
+  if (raw === void 0 || raw === "") return map;
+  try {
+    if (typeof raw !== "string" || raw.length > 65536) throw 0;
+    const value = JSON.parse(raw);
+    if (!record3(value) || Object.keys(value).length > 1024) throw 0;
+    for (const [id, p] of Object.entries(value)) {
+      if (!uuid2(id) || map.has(id.toLowerCase()) || !record3(p) || Object.keys(p).some((k) => k !== "ipv4" && k !== "ipv6")) throw 0;
+      const ipv4 = publicLiteral(p.ipv4, false), ipv62 = publicLiteral(p.ipv6, true);
+      if ("ipv4" in p && !ipv4 || "ipv6" in p && !ipv62 || !ipv4 && !ipv62) throw 0;
+      map.set(id.toLowerCase(), { ipv4, ipv6: ipv62 });
+    }
+    return map;
+  } catch {
+    throw new SecurityError(503, "PEER_TARGETS 配置无效：目标必须是对应地址族的公网 IP。");
+  }
+}
+var pending = /* @__PURE__ */ new Map();
+var leaseMs = 6e5;
+function reservePeer(id, limits2) {
+  const now = Date.now();
+  for (const [key, until2] of pending) if (until2 <= now) pending.delete(key);
+  if (pending.has(id)) throw new SecurityError(429, "该目标探针正在获取地址，请稍后再试。");
+  const release = acquireTaskSlot(limits2);
+  const until = now + leaseMs;
+  pending.set(id, until);
+  return () => {
+    if (pending.get(id) === until) pending.delete(id);
+    release();
+  };
+}
+async function resolvePeer(input, env, client, limits2) {
+  if (typeof env.ACCESS_PASSCODE !== "string" || !env.ACCESS_PASSCODE) throw new SecurityError(403, "公开模式不提供探针互测地址。");
+  if (!record3(input) || Object.keys(input).length !== 2 || !uuid2(input.node) || !uuid2(input.peer)) throw new TargetError("请指定两个有效的探针 UUID。");
+  const source = input.node.toLowerCase(), target = input.peer.toLowerCase();
+  if (source === target) throw new TargetError("请选取另一台探针作为目标。");
+  const allowed = new Set((await client.listNodes()).map((n) => n.id));
+  if (!allowed.has(source) || !allowed.has(target)) throw new SecurityError(404, "探针不在线或不在此 Worker 的可见范围。");
+  const configured = overrides(env.PEER_TARGETS).get(target);
+  if (configured) return { ...configured, source: "override" };
+  const release = reservePeer(target, limits2);
+  let result;
+  try {
+    result = await client.lookupAgentIP(target);
+    release();
+  } catch (e) {
+    if (e instanceof NodeGetError && ["NATIVE_DISABLED", "IP_DENIED", "TASK_FAILED", "NODE_OFFLINE", "QUEUE_FULL"].includes(e.code)) release();
+    if (e instanceof NodeGetError && e.code === "NATIVE_DISABLED") throw new SecurityError(403, "目标探针未开启 allow_ip（或 allow_task_type 中的 ip）；也可配置 PEER_TARGETS。");
+    throw e;
+  }
+  const ipv4 = publicLiteral(result[0], false), ipv62 = publicLiteral(result[1], true);
+  if (!ipv4 && !ipv62) throw new SecurityError(422, "目标探针未返回可用的公网 IPv4/IPv6；请配置 PEER_TARGETS。");
+  return { ipv4, ipv6: ipv62, source: "ip" };
+}
+
 // src/ui/index.ts
 var renderPage = () => `<!doctype html>
 <html lang="zh-CN">
@@ -1514,7 +1604,7 @@ var renderPage = () => `<!doctype html>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="color-scheme" content="light dark">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-lVWJ71SJ5kvx4fpv7kVRBiige64ksptglabbNifKtGI='; style-src 'sha256-3Y/BgUWNd3V+iByNIKTIhcYRB326tH7jhLEi8RljvQs=' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-l0k7mRXwhbG+sAUMAi9Lj0BYddauLTKu7RyWZ+nm6bk='; style-src 'sha256-6rtKDgS7eTXh8NXz4FjS4J1CHLLUPOE8U2h0uOgbkJs=' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'">
   <meta name="referrer" content="no-referrer">
   <title>Looking Glass · NodeGet</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2032%2032%22%3E%3Crect%20x%3D%221.5%22%20y%3D%221.5%22%20width%3D%2229%22%20height%3D%2229%22%20rx%3D%227%22%20fill%3D%22%2309090b%22%20stroke%3D%22%2327272a%22%2F%3E%3Cpath%20d%3D%22M7%2017.5h4.2l2.6-6.4%203.6%2012.2%202.8-7.4H25%22%20fill%3D%22none%22%20stroke%3D%22%23fafafa%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%2F%3E%3C%2Fsvg%3E">
@@ -1526,6 +1616,9 @@ var renderPage = () => `<!doctype html>
 :root[data-theme=light]{color-scheme:light;--bg:#fafafa;--card:#fff;--field:#f4f4f5;--inset:#f4f4f5;--border:#e4e4e7;--hair:#e4e4e7;--ink:#09090b;--muted:#71717a;--sub:#a1a1aa;--btn:#09090b;--btn-ink:#fff;--btn-hover:#27272a;--tab:#f4f4f5;--tab-on:#18181b;--tab-on-ink:#fafafa;--ok:#16a34a;--ok-bg:#f0fdf4;--warn:#b45309;--warn-bg:#fffbeb;--bad:#be123c;--bad-bg:#fff1f2;--fast:#15803d;--medium:#b45309;--slow:#c2410c;--timeout:#a1a1aa;--bar:#e4e4e7}
 :root[data-theme=dark]{color-scheme:dark;--bg:#09090b;--card:#0f0f12;--field:#111114;--inset:#09090b;--border:rgba(255,255,255,.08);--hair:rgba(255,255,255,.08);--ink:#fafafa;--muted:#a1a1aa;--sub:#71717a;--btn:#fafafa;--btn-ink:#09090b;--btn-hover:#e4e4e7;--tab:transparent;--tab-on:#27272a;--tab-on-ink:#fafafa;--ok:#4ade80;--ok-bg:rgba(74,222,128,.08);--warn:#fbbf24;--warn-bg:rgba(251,191,36,.08);--bad:#fb7185;--bad-bg:rgba(251,113,133,.1);--fast:#4ade80;--medium:#fbbf24;--slow:#fb923c;--timeout:#71717a;--bar:#27272a}
 *{box-sizing:border-box}html,body{margin:0;min-height:100%;-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale;text-rendering:optimizeLegibility}body{color:var(--ink);background:var(--bg);font:13.5px/1.5 var(--sans);font-variant-numeric:tabular-nums}[hidden]{display:none!important}.shell{width:min(1080px,calc(100% - 40px));margin-inline:auto}.mast{position:sticky;top:0;z-index:5;border-bottom:1px solid var(--border);background:color-mix(in srgb,var(--bg) 92%,transparent);backdrop-filter:blur(10px)}.mastrow,.brand,.mast-tools,.copybar,.foot,.tabs,.inputrow,.presets,.access-row,.result-tools,.carrier-head,.preset{display:flex;align-items:center}.mastrow,.foot,.resulthead,.carrier-head,.console-top{justify-content:space-between}.mastrow{min-height:52px;gap:12px}.brand{gap:8px;min-width:0}.brand-text{display:flex;flex-direction:column;line-height:1.15}.brand-kicker{font:600 10px/1.2 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--sub)}.brand b{font-size:13.5px;letter-spacing:-.02em;font-weight:600}.logo rect{fill:transparent;stroke:var(--ink)}.logo path{fill:none;stroke:var(--ink);stroke-width:2;stroke-linecap:round;stroke-linejoin:round}.mast-tools{gap:8px;min-width:0;flex-shrink:1}.mast-tools button{flex-shrink:0}.iconbtn{width:32px;height:32px;padding:0;border:1px solid var(--border);border-radius:8px;background:var(--card);color:var(--muted);display:grid;place-items:center}.iconbtn svg,.lockmark svg{fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}.icon-moon{display:none}:root[data-theme=dark] .icon-sun{display:none}:root[data-theme=dark] .icon-moon{display:block}@media (prefers-color-scheme:dark){:root:not([data-theme]) .icon-sun{display:none}:root:not([data-theme]) .icon-moon{display:block}}:root[data-theme=light] .icon-sun{display:block}:root[data-theme=light] .icon-moon{display:none}.console,.results{margin-top:16px}.console-top{display:flex;gap:16px;align-items:flex-end;margin-bottom:14px}h1,h2,p{margin:0}h1{font-size:18px;line-height:1.3;letter-spacing:-.03em;font-weight:600;overflow-wrap:anywhere}h2{font-size:14px;line-height:1.35;letter-spacing:-.02em;font-weight:600}.intro,.muted,.access p,.note,.result-sub{color:var(--muted);font-size:12px}.intro{margin-top:4px}.nodebox{min-width:180px}.nodebox label,.targetbox label,#copyFallback label{display:block;margin-bottom:5px;font-size:11px;color:var(--muted)}.live-dot{display:inline-block;width:6px;height:6px;margin:0 6px 1px 0;border-radius:50%;background:var(--ok)}input,select,button,textarea{font:inherit;color:var(--ink)}input,select,textarea{width:100%;background:var(--inset);border:1px solid var(--hair);border-radius:8px;padding:8px 10px}select{padding-right:26px}button{cursor:pointer}button:disabled,select:disabled{opacity:.45;cursor:default}:focus-visible{outline:2px solid var(--ink);outline-offset:2px}.tabs-wrap{position:relative;margin:0 0 12px}.tabs{gap:2px;overflow-x:auto;padding:2px 10px;scrollbar-width:none;-webkit-mask-image:linear-gradient(90deg,transparent,#000 14px,#000 calc(100% - 14px),transparent);mask-image:linear-gradient(90deg,transparent,#000 14px,#000 calc(100% - 14px),transparent)}.tabs::-webkit-scrollbar{display:none}.tab{flex:0 0 auto;white-space:nowrap;border:0;background:var(--tab);color:var(--muted);padding:6px 10px;border-radius:8px;font-size:12.5px;font-weight:500}.tab[aria-selected=true]{background:var(--tab-on);color:var(--tab-on-ink)}.tab:hover{color:var(--ink)}.tab[aria-selected=true]:hover{color:var(--tab-on-ink)}.card{border:1px solid var(--border);border-radius:12px;background:var(--card);padding:16px 18px}.muted{margin:0 0 10px}.scope{min-width:0;overflow:hidden;text-overflow:ellipsis;font-size:11px;color:var(--muted);border:1px solid var(--border);border-radius:999px;padding:3px 8px;background:var(--card);white-space:nowrap}.inputrow{gap:8px;align-items:center}.targetbox{flex:1;min-width:0}.targetbox input{font:13px/1.4 var(--mono);min-height:38px;background:var(--inset)}.primary,.secondary,.linkbtn{display:inline-flex;align-items:center;justify-content:center;gap:6px;font-weight:600;border-radius:8px;padding:8px 12px;white-space:nowrap}.primary{background:var(--btn);color:var(--btn-ink);border:1px solid transparent}.primary:not(:disabled):hover{background:var(--btn-hover)}.play{fill:currentColor;flex:0 0 auto}.secondary,.linkbtn{border:1px solid var(--hair);background:transparent;color:var(--ink)}.secondary:hover,.linkbtn:hover,.preset:hover{border-color:var(--muted)}.start,.inputrow .secondary{min-height:38px}.presets{flex-wrap:wrap;gap:6px;margin-top:10px}.presets:empty{display:none}.preset{gap:8px;border:1px solid var(--border);background:transparent;color:var(--ink);border-radius:8px;font-size:12px;padding:4px 8px}.preset-name{font-weight:500}.preset-value{font:12px var(--mono);color:var(--muted)}.presets small{font-size:12px;color:var(--muted);margin-right:2px}.results{margin-bottom:8px}.resulthead{display:flex;gap:12px;align-items:flex-start;border-bottom:1px solid var(--border);padding-bottom:10px;margin-bottom:12px}.result-copy{min-width:0}.result-sub{margin-top:3px;font-family:var(--sans);font-variant-numeric:tabular-nums}.result-tools{gap:8px;flex-shrink:0}.copybar{gap:6px}.copybar select,.copybar button,.linkbtn{font-size:12px;padding:5px 8px;width:auto}.status{display:inline-flex;align-items:center;gap:6px;max-width:280px;padding:3px 8px;border:1px solid var(--border);border-radius:999px;background:var(--field);color:var(--muted);font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.status:before{content:"";width:6px;height:6px;border-radius:50%;background:var(--sub);flex:0 0 auto}.status.run:before{background:var(--ink);animation:pulse 1s ease-in-out infinite}.status.ok:before{background:var(--ok)}.status.error{border-color:color-mix(in srgb,var(--bad) 35%,var(--border));color:var(--bad);background:var(--bad-bg)}.status.error:before{background:var(--bad)}@keyframes pulse{50%{opacity:.35}}@media (prefers-reduced-motion:reduce){.status.run:before{animation:none}}.idle,.running{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;color:var(--muted);min-height:108px;text-align:center}.idle b,.running b{font:600 11px var(--mono);letter-spacing:.08em;color:var(--sub)}.callout{margin:12px 0;padding:8px 10px;border:1px solid var(--border);border-radius:8px;background:var(--field);color:var(--muted);font-size:12.5px;overflow-wrap:anywhere}.callout.warn{border-color:color-mix(in srgb,var(--warn) 30%,var(--border));background:var(--warn-bg);color:var(--warn)}.gate-shell{min-height:calc(100vh - 120px);display:flex;flex-direction:column;align-items:center;justify-content:center;padding-block:24px}.gate-card,.gate-shell .access{display:grid;width:min(420px,100%);gap:14px;padding:22px 20px}.gate-shell #bootNotice{width:min(420px,100%)}.checking p,.remember-box p{color:var(--muted);font-size:12px;margin:6px 0 0}.remember-box label{display:flex;align-items:center;gap:8px;cursor:pointer;font-size:13px;font-weight:600}.remember-box input{width:16px;height:16px;padding:0;margin:0;accent-color:var(--btn);cursor:pointer}.logout{white-space:nowrap;font-size:12px;padding:6px 9px}#app[hidden]{display:none!important}.lockmark{width:36px;height:36px;border:1px solid var(--border);border-radius:10px;display:grid;place-items:center;color:var(--muted)}.access-row{gap:8px}.access-row input{font-family:var(--mono)}.metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(112px,1fr));gap:8px;margin:0 0 12px}.metric{border:1px solid var(--border);border-radius:10px;padding:9px 10px;min-width:0;background:var(--field)}.metric small{display:block;color:var(--muted);font-size:11px}.metric strong{display:block;margin-top:2px;font:600 14px/1.4 var(--mono);overflow-wrap:anywhere}.metric.lead{background:var(--card);border-color:color-mix(in srgb,var(--ink) 16%,var(--border))}.metric.lead strong{font-size:18px}.metric.ok strong,.num.ok,.badge.ok{color:var(--ok)}.metric.warn strong,.num.warn{color:var(--warn)}.metric.bad strong,.num.bad{color:var(--bad)}.metric.fast strong,.num.fast{color:var(--ink)}.metric.medium strong,.num.medium{color:var(--medium)}.metric.slow strong,.num.slow{color:var(--slow)}.metric.timeout strong,.num.timeout{color:var(--timeout)}.badge{display:inline-flex;align-items:center;border-radius:999px;padding:1px 7px;font:600 11px/1.4 var(--mono);border:1px solid var(--border);background:transparent}.badge.ok{border-color:color-mix(in srgb,var(--ok) 35%,var(--border));background:var(--ok-bg)}.badge.warn{border-color:color-mix(in srgb,var(--warn) 35%,var(--border));background:var(--warn-bg);color:var(--warn)}.badge.bad{border-color:color-mix(in srgb,var(--bad) 35%,var(--border));background:var(--bad-bg);color:var(--bad)}.scroll{max-width:100%;overflow-x:auto;scrollbar-width:thin}table{border-collapse:collapse;width:100%;text-align:left}th,td{padding:7px 8px;border-bottom:1px solid var(--border);vertical-align:middle}th{font-size:11px;color:var(--muted);font-weight:500;white-space:nowrap}td{font:13px/1.45 var(--mono);overflow-wrap:anywhere}table.hops td{overflow-wrap:normal}table.hops td:nth-child(2),table.hops .rtt-val{white-space:nowrap}table.hops td:nth-child(3){font-family:var(--sans)}table.hops td:nth-child(3) .tag{font-family:var(--mono)}tr:last-child td{border-bottom:0}.ttl{color:var(--sub)}.rtt-cell{min-width:148px}.rtt{display:grid;grid-template-columns:minmax(48px,1fr) auto;gap:8px;align-items:center}.rtt svg,.stage svg{width:100%;height:6px;display:block}.rtt-val{font:13px var(--mono);text-align:right;white-space:nowrap}.tag{display:inline-flex;font:600 11px/1.4 var(--mono);white-space:nowrap;border:1px solid var(--border);border-radius:6px;padding:1px 6px;background:transparent;color:var(--muted)}.tag.c0,.tag.c3{color:var(--ink);border-color:color-mix(in srgb,var(--ink) 18%,var(--border))}.tag.c1,.tag.c4{color:var(--ink)}.tag.c2,.tag.c5{color:var(--muted)}.hop-loc{display:block;margin-top:2px;font:12px var(--sans);color:var(--muted)}.stage{display:grid;grid-template-columns:72px 1fr 72px;gap:10px;align-items:center;margin:7px 0;font:12.5px/1.45 var(--mono)}.stage span:last-child{text-align:right}.stage line,.rtt-track{stroke:var(--bar);stroke-width:6}.stage rect,.rtt-fill{fill:var(--ink)}.rtt-fill.medium,.spark-fill.medium{fill:var(--medium)}.rtt-fill.slow,.spark-fill.slow{fill:var(--slow)}.rtt-fill.timeout,.spark-fill.timeout{fill:var(--timeout)}.spark{margin:0 0 12px;padding:10px 10px 8px;border:1px solid var(--border);border-radius:10px;background:var(--field)}.spark-bars,.spark-axis{display:flex;align-items:flex-end}.spark-bars{height:56px;border-bottom:1px solid var(--border);gap:6px}.spark-col{flex:1;min-width:0;height:100%;display:flex;align-items:flex-end;justify-content:center}.spark-col svg{width:min(28px,80%);height:100%;display:block}.spark-axis{margin-top:6px;gap:6px}.spark-axis span{flex:1;text-align:center;font:11px var(--mono);color:var(--sub)}.spark-fill.fast{fill:var(--ink)}.spark-miss,.spark-axis .spark-miss{color:var(--bad)}.carriers{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}.carrier{border:1px solid var(--border);border-radius:10px;padding:10px;background:var(--field);min-width:0}.carrier h3{margin:0;font-size:13px;font-weight:600}.carrier-list{display:flex;flex-direction:column;gap:8px;margin-top:8px}.carrier-row{padding:8px 0 0;border-top:1px solid var(--border)}.carrier-row:first-child{border-top:0;padding-top:0}.carrier-city{font-size:12px;color:var(--muted)}.carrier-stats{display:flex;justify-content:space-between;gap:8px;margin-top:2px;font:600 13px var(--mono)}.path{margin-top:3px;font:12px/1.4 var(--mono);color:var(--muted);overflow-wrap:anywhere}.note{margin:8px 0}.foot{padding:16px 0 24px;gap:10px;border-top:1px solid var(--border);margin-top:18px;font-size:12px;color:var(--sub)}.sr{position:absolute;height:1px;width:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}textarea{font-family:var(--mono)}#copyFallback{margin-top:12px}@media(max-width:860px){.carriers{grid-template-columns:1fr}.console-top{flex-direction:column;align-items:stretch}.nodebox{min-width:0}}@media(max-width:700px){.shell{width:calc(100% - 20px)}.card{padding:14px 12px}.scope{max-width:42vw;overflow:hidden;text-overflow:ellipsis}.foot,.access-row,.inputrow,.resulthead{flex-wrap:wrap}.access-row input,.targetbox,.start{flex:1 1 100%}.copybar{flex-wrap:wrap;justify-content:flex-end}.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.stage{grid-template-columns:60px 1fr 64px;gap:6px}.result-tools{width:100%;justify-content:space-between}table.hops thead{display:none}table.hops,table.hops tbody,table.hops tr,table.hops td{display:block;width:100%}table.hops tr{padding:8px 0;border-bottom:1px solid var(--border)}table.hops td{border:0;padding:2px 0}table.hops .rtt{grid-template-columns:auto;justify-content:start}table.hops .rtt svg{display:none}}
+
+/* A peer lookup only fills the ordinary target field; the run button remains the sole diagnostic trigger. */
+.peer-panel{display:grid;gap:7px;margin-top:12px;padding-top:12px;border-top:1px solid var(--hair);min-width:0}.peer-row{display:flex;align-items:center;gap:8px;min-width:0}.peer-row label{flex:none;color:var(--muted);font-size:12px}.peer-row select{flex:1;min-width:0;width:auto;max-width:340px}.peer-row button{flex:none;font-size:12px;padding:8px 10px}.peer-hint,.peer-status{font-size:12px;color:var(--muted);overflow-wrap:anywhere;margin:0}.peer-status.error{color:var(--bad)}.peer-addresses{display:flex;flex-wrap:wrap;gap:6px;min-width:0}.peer-addresses button{max-width:100%;overflow-wrap:anywhere;white-space:normal;display:inline-flex;align-items:center;flex-wrap:wrap;gap:6px;text-align:left}.peer-addresses button[aria-pressed=true]{border-color:var(--btn);background:var(--tab-on);color:var(--tab-on-ink)}.peer-family{font-size:11px;font-weight:600}.peer-address{font-family:var(--mono);font-size:12px}.peer-row button:disabled{opacity:.55}@media(max-width:500px){.peer-row{flex-wrap:wrap}.peer-row label{flex-basis:100%}.peer-row select{max-width:none;flex:1 1 0}.peer-addresses button{font-size:11px}}
 </style>
 </head>
 <body>
@@ -1587,6 +1680,17 @@ var renderPage = () => `<!doctype html>
         <form id="runForm"><div class="inputrow"><div id="targetbox" class="targetbox"><label class="sr" id="targetLabel" for="target">诊断目标</label><input id="target" type="text" spellcheck="false" maxlength="2048" autocomplete="off" autocapitalize="off" placeholder="例如：1.1.1.1"></div>
           <button id="run" type="submit" class="primary start" disabled><svg class="play" viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M4.2 2.8v10.4L13 8z"/></svg>开始诊断</button>
           <button id="stop" type="button" class="secondary" hidden>取消</button></div>
+        <div id="peerPanel" class="peer-panel" hidden>
+          <div class="peer-row">
+            <label for="peerNode">目标探针</label>
+            <select id="peerNode" disabled aria-describedby="peerHint"><option value="">手动输入目标</option></select>
+            <button id="peerLookup" type="button" class="secondary" disabled>刷新地址</button>
+            <button id="peerSwap" type="button" class="secondary" aria-label="互换源探针和目标探针" title="互换源探针和目标探针" disabled>互换</button>
+          </div>
+          <div id="peerStatus" class="peer-status" role="status" hidden></div>
+          <div id="peerAddresses" class="peer-addresses" role="group" aria-label="目标探针地址" hidden></div>
+          <p id="peerHint" class="peer-hint">选择另一在线探针，查询其地址并填入目标。仍需手动开始诊断。</p>
+        </div>
         <div class="presets" id="presets"></div></form>
       </div>
     </section>
@@ -1626,6 +1730,8 @@ var renderPage = () => `<!doctype html>
   };
   let mode = 'ping', nodes = [], shortcuts = [], passcode = '', active = null, initialized = false, report = null, themeLocked = false;
   let session = null, expiryTimer = null, rememberMessage = '';
+  let protectedMode = false, peerJob = null, peerResult = null, peerApplied = null;
+  const peerModes = new Set(['http','ping','trace','tcp']);
   const drafts = Object.create(null);
   const bootstrapUrl = new URL(location.href);
   const fragment = new URLSearchParams(bootstrapUrl.hash.replace(/^#\\??/, ''));
@@ -1745,7 +1851,8 @@ var renderPage = () => `<!doctype html>
     node.textContent = text;
     node.hidden = !text;
   }
-  const enabled = () => initialized && $('nodes').value && !active;
+  const enabled = () => initialized && $('nodes').value && !active && !peerJob &&
+    (!protectedMode || !peerModes.has(mode) || !$('peerNode').value || Boolean(peerResult));
   function refreshButtons() {
     $('run').disabled = !enabled();
     $('stop').hidden = !active;
@@ -1777,7 +1884,7 @@ var renderPage = () => `<!doctype html>
     if (message) status(message);
   }
   function updateNode() {
-    stopRun(); resetResults(); $('nodeName').textContent = nodes.find((x) => x.id === $('nodes').value)?.name || '节点';
+    stopRun(); resetPeer(); drawPeerNodes(); resetResults(); $('nodeName').textContent = nodes.find((x) => x.id === $('nodes').value)?.name || '节点';
     refreshButtons();
   }
   // Never reveal protected content before bootstrap succeeds; this is also
@@ -1786,9 +1893,10 @@ var renderPage = () => `<!doctype html>
   function showGate() {
     $('app').hidden = true; $('app').setAttribute('inert','');
     $('scope').hidden = true; $('logout').hidden = true; $('gate').hidden = false;
-    initialized = false; stopRun(); refreshButtons();
+    initialized = false; stopRun(); cancelPeerLookup(); refreshButtons();
   }
   function scrubApp() {
+    protectedMode = false; resetPeer(); drawPeerNodes();
     nodes = []; shortcuts = [];
     $('nodeName').textContent = '节点'; $('nodes').replaceChildren(new Option('请先解锁', ''));
     $('nodes').disabled = true; $('presets').replaceChildren();
@@ -1843,6 +1951,7 @@ var renderPage = () => `<!doctype html>
       if (!Array.isArray(data.nodes) || !Array.isArray(data.quickTargets) || typeof data.publicMode !== 'boolean')
         throw new Error('面板配置格式不正确，未加载节点。');
       if (data.publicMode) clearSession();
+      protectedMode = !data.publicMode;
       nodes = data.nodes.filter((x) => x && typeof x.id === 'string' && typeof x.name === 'string');
       shortcuts = data.quickTargets.filter((x) => x && typeof x.target === 'string' && typeof x.label === 'string');
       $('nodes').replaceChildren(...nodes.map((x) => new Option(x.name, x.id)));
@@ -1858,7 +1967,7 @@ var renderPage = () => `<!doctype html>
       if (session && !validSession(session)) { lock('登录会话已过期，请重新解锁。'); return; }
       initialized = true; $('scope').hidden = false; $('logout').hidden = data.publicMode;
       $('gate').hidden = true; $('app').removeAttribute('inert'); $('app').hidden = false;
-      refreshButtons(); watchExpiry();
+      refreshButtons(); refreshPeerControls(); watchExpiry();
       if (login) $('nodes').focus();
     } catch (e) {
       if (id !== loadId) return;
@@ -1910,6 +2019,153 @@ var renderPage = () => `<!doctype html>
     if (host.includes(':') && !host.startsWith('[')) host = '[' + host + ']';
     return host + ':' + (port || '443');
   }
+  // Probe-to-probe testing never starts a diagnosis by itself. Only a
+  // deliberate peer selection or the refresh button requests that peer's IP.
+  const peerDefaultHint = '选择另一在线探针，查询其地址并填入目标。仍需手动开始诊断。';
+  function peerStatus(text = '', error = false) {
+    $('peerStatus').textContent = text; $('peerStatus').hidden = !text;
+    $('peerStatus').className = 'peer-status' + (error ? ' error' : '');
+  }
+  function refreshPeerControls() {
+    const allowed = protectedMode && peerModes.has(mode);
+    $('peerPanel').hidden = !allowed;
+    $('peerLookup').disabled = !allowed || !initialized || !$('peerNode').value || Boolean(peerJob);
+    $('peerLookup').textContent = peerJob ? '查询中…' : '刷新地址';
+    $('peerSwap').disabled = $('peerLookup').disabled;
+    refreshButtons();
+  }
+  function cancelPeerLookup() {
+    if (!peerJob) return;
+    const job = peerJob; peerJob = null; clearTimeout(job.timer); job.controller.abort();
+  }
+  function clearPeerApplied() {
+    // Don't erase unrelated manual text if the target has since been edited.
+    if (peerApplied && $('target').value === peerApplied.value) $('target').value = '';
+    peerApplied = null;
+  }
+  function resetPeer(keepSelection = false) {
+    cancelPeerLookup(); clearPeerApplied(); peerResult = null;
+    if (!keepSelection) $('peerNode').value = '';
+    $('peerAddresses').replaceChildren(); $('peerAddresses').hidden = true;
+    $('peerHint').textContent = peerDefaultHint; peerStatus();
+    refreshPeerControls();
+  }
+  function drawPeerNodes() {
+    const source = $('nodes').value;
+    const choices = protectedMode ? nodes.filter(n => n.id !== source) : [];
+    $('peerNode').replaceChildren(new Option(choices.length ? '手动输入目标 / 选择探针' : '没有其他在线探针', ''),
+      ...choices.map(n => new Option(n.name,n.id)));
+    $('peerNode').disabled = !choices.length;
+    refreshPeerControls();
+  }
+  function targetForPeer(address, previous = $('target').value) {
+    const bracketed = address.includes(':') ? '[' + address + ']' : address;
+    if (mode === 'tcp') {
+      const match = /^(?:\\[[0-9a-f:.]+\\]|[^:\\/\\s]+):([0-9]{1,5})$/i.exec(previous.trim());
+      const port = match && Number(match[1]) >= 1 && Number(match[1]) <= 65535 ? Number(match[1]) : 443;
+      return bracketed + ':' + port;
+    }
+    if (mode === 'http') {
+      const scheme = /^http:\\/\\//i.test(previous.trim()) ? 'http://' : 'https://';
+      return scheme + bracketed + '/';
+    }
+    return address;
+  }
+  function setPeerFamily(family, previous, focus = false) {
+    const address = peerResult?.[family];
+    if (!address || !protectedMode || !peerModes.has(mode)) return;
+    if (!peerApplied) drafts[mode] = $('target').value;
+    const value = targetForPeer(address, previous);
+    $('target').value = value; peerApplied = {family,address,value};
+    for (const b of $('peerAddresses').children) b.setAttribute('aria-pressed',String(b.id === (family === 'ipv4' ? 'peerIpv4' : 'peerIpv6')));
+    if (focus) $('target').focus();
+  }
+  function displayedPeerAddress(value, family) {
+    if (typeof value !== 'string' || value.length > 45) return null;
+    // The Worker is authoritative for address validity and public-only policy;
+    // this check prevents a malformed response from being put in the target box.
+    if (family === 'ipv4') {
+      const parts = value.split('.');
+      return parts.length === 4 && parts.every(p => /^(?:0|[1-9][0-9]{0,2})$/.test(p)&&Number(p)<256) ? value : null;
+    }
+    if (!/^[0-9a-f:.]+$/i.test(value) || !value.includes(':')) return null;
+    try {
+      const host = new URL('http://[' + value + ']').hostname;
+      return host.slice(1,-1) || null;
+    } catch { return null; }
+  }
+  function showPeerAddresses(data, previous, preferred = 'ipv4') {
+    const result = {ipv4:displayedPeerAddress(data.ipv4,'ipv4'), ipv6:displayedPeerAddress(data.ipv6,'ipv6')};
+    if (!result.ipv4 && !result.ipv6) throw new Error('目标探针没有返回可用的公网地址。');
+    peerResult = {...result,peer:$('peerNode').value};
+    for (const family of ['ipv4','ipv6']) {
+      const address = result[family]; if (!address) continue;
+      const button = el('button',undefined,'secondary'); button.type = 'button';
+      button.id = family === 'ipv4' ? 'peerIpv4' : 'peerIpv6';
+      button.setAttribute('aria-pressed','false');
+      button.append(el('span',family === 'ipv4' ? 'IPv4' : 'IPv6','peer-family'),el('span',address,'peer-address'));
+      button.addEventListener('click',() => setPeerFamily(family, $('target').value, true)); $('peerAddresses').append(button);
+    }
+    $('peerAddresses').hidden = false;
+    $('peerHint').textContent = data.source === 'override' ?
+      '管理员配置的目标地址。端口连通性仍取决于目标服务与防火墙。' :
+      '探针自报公网出口地址，可能经 NAT，不一定可入站连接。';
+    peerStatus(result.ipv4 && result.ipv6 ? '已查询到 IPv4 和 IPv6，可切换地址。' : '已查询到可用公网地址。');
+    setPeerFamily(result[preferred] ? preferred : result.ipv4 ? 'ipv4' : 'ipv6',previous);
+  }
+  async function lookupPeer(previousTarget) {
+    const source = $('nodes').value, peer = $('peerNode').value;
+    if (!protectedMode || !initialized || !peerModes.has(mode) || !peer || source === peer ||
+      !nodes.some(n => n.id === source) || !nodes.some(n => n.id === peer)) { resetPeer(); return; }
+    const previous = typeof previousTarget === 'string' ? previousTarget : $('target').value;
+    const preferred = peerResult?.peer === peer ? peerApplied?.family || 'ipv4' : 'ipv4';
+    stopRun(); resetResults(); resetPeer(true);
+    const job = {controller:new AbortController(),timer:null,source,peer};
+    peerJob = job; peerStatus('正在查询目标探针地址…'); refreshPeerControls();
+    job.timer = setTimeout(() => {
+      if (peerJob !== job) return;
+      cancelPeerLookup(); peerStatus('地址查询超时，请手动重试。',true); refreshPeerControls();
+    },20000);
+    try {
+      const result = await api('peer',{node:source,peer},job.controller.signal);
+      if (peerJob !== job || source !== $('nodes').value || peer !== $('peerNode').value || !protectedMode) return;
+      showPeerAddresses(result,previous,preferred);
+    } catch(e) {
+      if (peerJob !== job) return;
+      if (e.status === 401) { lock('登录会话已失效，请重新解锁。'); return; }
+      peerStatus(e.message || '未能查询目标地址。',true);
+    } finally {
+      clearTimeout(job.timer);
+      if (peerJob === job) { peerJob = null; refreshPeerControls(); }
+    }
+  }
+  $('peerNode').addEventListener('change',() => {
+    if (!$('peerNode').value) resetPeer(); else lookupPeer();
+  });
+  $('peerLookup').addEventListener('click',() => { if (!peerJob) lookupPeer(); });
+  $('peerSwap').addEventListener('click',() => {
+    const source = $('nodes').value, peer = $('peerNode').value;
+    if (!source || !peer || peerJob || source === peer || !protectedMode ||
+      !nodes.some(n => n.id === source) || !nodes.some(n => n.id === peer)) return;
+    const previous = $('target').value;
+    $('nodes').value = peer; updateNode();
+    $('peerNode').value = source; lookupPeer(previous);
+  });
+  $('target').addEventListener('input',() => {
+    // A user editing the target takes precedence over any asynchronous lookup.
+    // If they only changed the selected peer's port/scheme, keep the association
+    // so a source change will still clear that automatically selected address.
+    if (peerApplied && !peerJob) {
+      const value = $('target').value;
+      let host = value.trim();
+      if (mode === 'tcp') host = (/^(?:\\[([0-9a-f:.]+)\\]|([^:\\/\\s]+)):[0-9]{1,5}$/i.exec(host)?.slice(1).find(Boolean) || '');
+      else if (mode === 'http') {
+        try { host = new URL(host).hostname.replace(/^\\[|\\]$/g,''); } catch { host = ''; }
+      }
+      if (host.toLowerCase() === peerApplied.address.toLowerCase()) { peerApplied.value = value; return; }
+    }
+    peerApplied = null; resetPeer();
+  });
   function drawPresets() {
     const box = $('presets'); box.replaceChildren();
     if (mode === 'carriers') return;
@@ -1918,14 +2174,17 @@ var renderPage = () => `<!doctype html>
       const button = el('button', undefined, 'preset'); button.type = 'button'; button.title = value;
       button.setAttribute('aria-label', entry.label);
       button.append(el('span', entry.label, 'preset-name'), el('span', value, 'preset-value'));
-      button.addEventListener('click', () => { $('target').value = value; $('target').focus(); });
+      button.addEventListener('click', () => { peerApplied = null; resetPeer(); $('target').value = value; $('target').focus(); });
       box.append(button);
     }
     if (box.childElementCount) box.prepend(el('small', '快捷目标:'));
   }
   function choose(key, first = false) {
     if (mode === key && !first) return;
-    if (!first) drafts[mode] = $('target').value;
+    const family = peerApplied?.family;
+    if (!first && !peerApplied) drafts[mode] = $('target').value;
+    if (!peerModes.has(key) || peerJob || !peerResult) resetPeer();
+    else peerApplied = null;
     stopRun(); mode = key;
     const [label, title, help, caption, placeholder, code] = views[key];
     const idx = Object.keys(views).indexOf(key);
@@ -1938,7 +2197,9 @@ var renderPage = () => `<!doctype html>
       const selected = button.id === 'tab-' + key;
       button.setAttribute('aria-selected', String(selected)); button.tabIndex = selected ? 0 : -1;
     }
-    drawPresets(); resetResults(); refreshButtons();
+    drawPresets(); resetResults();
+    if (family && peerResult && peerModes.has(mode)) setPeerFamily(family, $('target').value);
+    refreshPeerControls();
   }
   Object.keys(views).forEach((key, index, list) => {
     const b = el('button', views[key][0], 'tab'); b.id = 'tab-' + key; b.type = 'button';
@@ -2304,7 +2565,7 @@ async function onRoute(req, env, _ctx) {
       if (method !== "GET" && method !== "HEAD") return json2({ error: "仅支持 GET / HEAD。" }, 405);
       return new Response(method === "HEAD" ? null : renderPage(), { headers: { ...common, "content-type": "text/html; charset=utf-8" } });
     }
-    if (api !== "bootstrap" && api !== "run" && api !== "login") return json2({ error: "接口不存在。" }, 404);
+    if (api !== "bootstrap" && api !== "run" && api !== "login" && api !== "peer") return json2({ error: "接口不存在。" }, 404);
     const expected = api === "bootstrap" ? "GET" : "POST";
     if (method !== expected) return json2({ error: "请求方式错误。" }, 405);
     limits.charge(clientKey(req));
@@ -2315,6 +2576,10 @@ async function onRoute(req, env, _ctx) {
     }
     assertAccess(req, env, _ctx);
     if (api === "bootstrap") return json2(await bootstrap(env));
+    if (api === "peer") {
+      if (!env.ACCESS_PASSCODE) throw new SecurityError(403, "公开模式不提供探针互测地址。");
+      return json2(await resolvePeer(await body(req), env, new NodeGet(env), limits));
+    }
     const input = await body(req);
     if (input.mode === "carriers") limits.charge(clientKey(req), Date.now(), 5);
     return json2({ result: await diagnose(input, env, new NodeGet(env), limits) });

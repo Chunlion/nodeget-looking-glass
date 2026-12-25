@@ -72,6 +72,17 @@
         <form id="runForm"><div class="inputrow"><div id="targetbox" class="targetbox"><label class="sr" id="targetLabel" for="target">诊断目标</label><input id="target" type="text" spellcheck="false" maxlength="2048" autocomplete="off" autocapitalize="off" placeholder="例如：1.1.1.1"></div>
           <button id="run" type="submit" class="primary start" disabled><svg class="play" viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M4.2 2.8v10.4L13 8z"/></svg>开始诊断</button>
           <button id="stop" type="button" class="secondary" hidden>取消</button></div>
+        <div id="peerPanel" class="peer-panel" hidden>
+          <div class="peer-row">
+            <label for="peerNode">目标探针</label>
+            <select id="peerNode" disabled aria-describedby="peerHint"><option value="">手动输入目标</option></select>
+            <button id="peerLookup" type="button" class="secondary" disabled>刷新地址</button>
+            <button id="peerSwap" type="button" class="secondary" aria-label="互换源探针和目标探针" title="互换源探针和目标探针" disabled>互换</button>
+          </div>
+          <div id="peerStatus" class="peer-status" role="status" hidden></div>
+          <div id="peerAddresses" class="peer-addresses" role="group" aria-label="目标探针地址" hidden></div>
+          <p id="peerHint" class="peer-hint">选择另一在线探针，查询其地址并填入目标。仍需手动开始诊断。</p>
+        </div>
         <div class="presets" id="presets"></div></form>
       </div>
     </section>

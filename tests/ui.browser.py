@@ -524,6 +524,252 @@ def first_paint_without_js(browser):
     context.close()
 
 
+# Real Worker HTML + isolated mock resolver/run responses. Documentation
+# addresses are intentionally non-routable and no request may contact an agent.
+PEER_A = "10000000-0000-4000-8000-000000000001"
+PEER_B = "10000000-0000-4000-8000-000000000002"
+PEER_C = "10000000-0000-4000-8000-000000000003"
+PEER_NODES = [{"id": PEER_A, "name": "源节点 A"}, {"id": PEER_B, "name": "目标 B"}, {"id": PEER_C, "name": "目标 C"}]
+PEER_ADDRESSES = {
+    PEER_B: {"ipv4": "192.0.2.20", "ipv6": "2001:db8::20", "source": "ip"},
+    PEER_C: {"ipv4": None, "ipv6": "2001:db8::30", "source": "override"},
+    PEER_A: {"ipv4": "192.0.2.10", "ipv6": None, "source": "override"},
+}
+
+
+class PeerFixture(AuthFixture):
+    def __init__(self, context, *, protected=True, nodes=PEER_NODES):
+        self.lookups, self.runs = [], []
+        self.nodes = nodes
+        self.peer_errors = {}
+        super().__init__(context, protected=protected)
+
+    def serve(self, route):
+        rq = route.request
+        endpoint = parse_qs(urlsplit(rq.url).query).get("api", [""])[0]
+        if endpoint == "peer":
+            assert self.protected and rq.method == "POST"
+            body = rq.post_data_json
+            assert set(body) == {"node", "peer"}
+            assert body["node"] in PEER_ADDRESSES and body["peer"] in PEER_ADDRESSES
+            assert body["node"] != body["peer"], "Self target must never be dispatched"
+            self.lookups.append(body)
+        elif endpoint == "run":
+            self.runs.append(rq.post_data_json)
+        super().serve(route)
+
+    def respond(self, api, route):
+        rq = route.request
+        token = rq.headers.get("x-lg-session")
+        authorized = not self.protected or token in self.sessions
+        if not authorized or api not in ("bootstrap", "peer"):
+            return super().respond(api, route)
+        if api == "bootstrap":
+            rq.frame.evaluate("window.__lgValidated = true")
+            return route.fulfill(json={**BOOT, "nodes": self.nodes, "publicMode": not self.protected})
+        peer = rq.post_data_json["peer"]
+        if peer in self.peer_errors:
+            status, text = self.peer_errors[peer]
+            return route.fulfill(status=status, json={"error": text})
+        return route.fulfill(json=PEER_ADDRESSES[peer])
+
+    def wait_lookup(self, page, peer):
+        deadline = time.monotonic() + 5
+        while not any(endpoint == "peer" and route.request.post_data_json["peer"] == peer
+                      for endpoint, route in self.pending):
+            assert time.monotonic() < deadline, ("No pending peer request", peer, self.lookups)
+            page.wait_for_timeout(20)
+        assert page.locator("#run").is_disabled(), "An unresolved peer must not be used by a run"
+
+    def resolve_lookup(self, peer):
+        pending, self.pending = self.pending, []
+        for api, route in pending:
+            if api == "peer" and route.request.post_data_json["peer"] == peer:
+                try:
+                    self.respond(api, route)
+                except PlaywrightError:
+                    # Selecting a different source/destination or editing the
+                    # target may cancel the actual browser request.
+                    pass
+            else:
+                self.pending.append((api, route))
+
+
+def peer_target_is(page, target):
+    # Avoid wait_for_function: CSP intentionally prohibits the eval it may use.
+    from playwright.sync_api import expect
+    expect(page.locator("#target")).to_have_value(target, timeout=5000)
+
+
+def peer_public_mode(browser):
+    context = browser.new_context()
+    fixture = PeerFixture(context, protected=False)
+    page = context.new_page()
+    page.goto(ORG+PATH)
+    assert_open(page)
+    for mode in ("ping", "tcp", "http", "trace", "dns", "carriers"):
+        page.locator("#tab-"+mode).click()
+        assert not page.locator("#peerPanel").is_visible()
+    assert fixture.lookups == [] and fixture.runs == []
+    context.close()
+
+
+def peer_diagnostics(browser):
+    context = browser.new_context(viewport={"width": 390, "height": 844})
+    fixture = PeerFixture(context)
+    page = context.new_page()
+    page.goto(ORG+PATH)
+    page.locator("#access").wait_for(state="visible")
+    assert_gate(page)
+    assert not page.locator("#peerPanel").is_visible() and fixture.lookups == []
+    enter_passcode(page, remember=False)
+    assert_open(page)
+    page.locator("#nodes").select_option(PEER_A)
+    assert page.locator("#peerPanel").is_visible()
+    assert set(page.locator("#peerNode option").evaluate_all("nodes => nodes.map(n=>n.value)")) == {"", PEER_B, PEER_C}
+    assert fixture.lookups == [] and fixture.runs == []
+
+    # Selecting a target resolves exactly that target once; neither selection nor
+    # address-family/mode switches run any diagnosis.
+    page.locator("#peerNode").select_option(PEER_B)
+    peer_target_is(page, PEER_ADDRESSES[PEER_B]["ipv4"])
+    assert fixture.lookups == [{"node": PEER_A, "peer": PEER_B}]
+    page.locator("#peerIpv6").click()
+    peer_target_is(page, "2001:db8::20")
+    page.locator("#tab-trace").click()
+    peer_target_is(page, "2001:db8::20")
+    page.locator("#tab-tcp").click()
+    peer_target_is(page, "[2001:db8::20]:443")
+    page.locator("#tab-http").click()
+    peer_target_is(page, "https://[2001:db8::20]/")
+    page.locator("#peerIpv4").click()
+    peer_target_is(page, "https://192.0.2.20/")
+    assert len(fixture.lookups) == 1 and fixture.runs == []
+    page.locator("#peerLookup").click()
+    peer_target_is(page, "https://192.0.2.20/")
+    assert len(fixture.lookups) == 2 and fixture.runs == []
+    # Swapping is an explicit new resolution in the opposite direction,
+    # including a v4-only peer. It must not start a diagnosis.
+    page.locator("#peerSwap").click()
+    peer_target_is(page, "https://192.0.2.10/")
+    assert page.locator("#nodes").input_value() == PEER_B and page.locator("#peerNode").input_value() == PEER_A
+    assert not page.locator("#peerIpv6").is_visible()
+    assert fixture.lookups[-1] == {"node": PEER_B, "peer": PEER_A}
+    page.locator("#peerSwap").click()
+    peer_target_is(page, "https://192.0.2.20/")
+    assert fixture.lookups[-1] == {"node": PEER_A, "peer": PEER_B}
+    assert len(fixture.lookups) == 4 and fixture.runs == []
+    assert page.locator("body").evaluate("() => document.documentElement.scrollWidth <= innerWidth")
+
+    # DNS and national three-network diagnostics never resolve a peer.
+    for mode in ("dns", "carriers"):
+        page.locator("#tab-"+mode).click()
+        assert not page.locator("#peerPanel").is_visible()
+        assert "192.0.2.20" not in page.locator("#target").input_value()
+    page.locator("#tab-tcp").click()
+    assert page.locator("#peerNode").input_value() == ""
+    page.locator("#target").fill("example.com:8443")
+    page.locator("#peerNode").select_option(PEER_B)
+    peer_target_is(page, "192.0.2.20:8443")
+    page.locator("#peerIpv6").click()
+    peer_target_is(page, "[2001:db8::20]:8443")
+    assert len(fixture.lookups) == 5 and fixture.runs == []
+    page.locator("#run").click()
+    page.locator("#copybar").wait_for(state="visible")
+    assert fixture.runs == [{"node": PEER_A, "mode": "tcp", "target": "[2001:db8::20]:8443"}]
+
+    # Normal shortcuts and manually typed inputs remain available.
+    page.get_by_role("button", name="测试域名", exact=True).click()
+    assert page.locator("#peerNode").input_value() == ""
+    assert page.locator("#target").input_value().startswith("example.com:")
+    assert len(fixture.runs) == 1 and len(fixture.lookups) == 5
+
+    # Changing source removes the source from destination options, clear stale
+    # destination/address even if an old lookup completes after the source change.
+    page.locator("#tab-ping").click()
+    fixture.held.add("peer")
+    page.locator("#peerNode").select_option(PEER_B)
+    fixture.wait_lookup(page, PEER_B)
+    page.locator("#nodes").select_option(PEER_B)
+    assert set(page.locator("#peerNode option").evaluate_all("nodes => nodes.map(n=>n.value)")) == {"", PEER_A, PEER_C}
+    fixture.resolve_lookup(PEER_B)
+    assert page.locator("#peerNode").input_value() == ""
+    assert "192.0.2.20" not in page.locator("#target").input_value()
+
+    # Deliberately deliver lookups in reverse order. Destination C must win.
+    page.locator("#nodes").select_option(PEER_A)
+    page.locator("#peerNode").select_option(PEER_B)
+    fixture.wait_lookup(page, PEER_B)
+    page.locator("#peerNode").select_option(PEER_C)
+    fixture.wait_lookup(page, PEER_C)
+    fixture.resolve_lookup(PEER_C)
+    peer_target_is(page, "2001:db8::30")
+    assert not page.locator("#peerIpv4").is_visible()
+    fixture.resolve_lookup(PEER_B)
+    page.wait_for_timeout(100)
+    peer_target_is(page, "2001:db8::30")
+    assert len(fixture.runs) == 1
+
+    # Manually entering a target while lookup is in flight preserves that text.
+    page.locator("#peerNode").select_option(PEER_B)
+    fixture.wait_lookup(page, PEER_B)
+    page.locator("#target").fill("example.com")
+    fixture.resolve_lookup(PEER_B)
+    page.wait_for_timeout(100)
+    peer_target_is(page, "example.com")
+    assert page.locator("#peerNode").input_value() == ""
+
+    # Missing allow_ip, missing permissions, offline, timeout and no public IP:
+    # each failure must leave manual entry usable, with no background diagnosis.
+    fixture.held.clear()
+    for code, text in [(403, "节点未允许读取公网 IP。"), (503, "Token 缺少 ip 任务权限。"),
+                       (404, "目标节点不可见。"), (422, "目标没有公网地址。"), (504, "查询节点地址超时。")]:
+        fixture.peer_errors[PEER_B] = (code, text)
+        page.locator("#peerNode").select_option(PEER_B)
+        from playwright.sync_api import expect
+        expect(page.locator("#peerStatus")).to_contain_text(text, timeout=5000)
+        assert page.locator("#run").is_disabled()
+        page.locator("#target").fill("example.com")
+        assert page.locator("#target").is_enabled()
+        assert len(fixture.runs) == 1
+        assert page.locator("#peerNode").input_value() == ""
+    fixture.peer_errors.clear()
+
+    # Logout invalidates the pending peer lookup and clears any selected address.
+    fixture.held.add("peer")
+    page.locator("#peerNode").select_option(PEER_C)
+    fixture.wait_lookup(page, PEER_C)
+    page.locator("#logout").click()
+    page.locator("#access").wait_for(state="visible")
+    assert_gate(page)
+    fixture.resolve_lookup(PEER_C)
+    assert not page.locator("#peerPanel").is_visible()
+    enter_passcode(page, remember=False)
+    assert_open(page)
+    assert page.locator("#peerNode").input_value() == ""
+    assert "2001:db8::30" not in page.locator("#target").input_value()
+    assert len(fixture.runs) == 1
+    fixture.held.clear()
+    fixture.sessions.clear()
+    page.locator("#peerNode").select_option(PEER_B)
+    page.locator("#access").wait_for(state="visible")
+    assert_gate(page)
+    assert not page.locator("#peerPanel").is_visible()
+    context.close()
+
+
+def one_peer_only(browser):
+    context = browser.new_context()
+    fixture = PeerFixture(context, nodes=PEER_NODES[:1])
+    page = context.new_page()
+    page.goto(ORG+PATH)
+    enter_passcode(page, remember=False)
+    assert_open(page)
+    assert page.locator("#peerNode").is_disabled()
+    assert page.locator("#peerLookup").is_disabled() and page.locator("#peerSwap").is_disabled()
+    assert fixture.lookups == [] and fixture.runs == []
+    context.close()
+
 
 if __name__ == "__main__":
     with sync_playwright() as pw:
@@ -580,4 +826,8 @@ if __name__ == "__main__":
         stale_tab_preserves_new_session(browser)
         http_login(browser)
         print("PASS: stale tab preserves newer session; HTTP never persists login")
+        peer_public_mode(browser)
+        peer_diagnostics(browser)
+        one_peer_only(browser)
+        print("PASS: authorized peer chooser, dual-stack formatting, explicit run, manual fallback and stale lookups")
         browser.close()

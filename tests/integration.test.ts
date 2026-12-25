@@ -313,3 +313,231 @@ test('built legacy trace: completed usage JSON failure falls back; denied or tim
     created.length=0;nextMode='timeout';const timeout=await run();assert.equal(timeout.status,504);assert.deepEqual(created,['nexttrace']);secretFree(await timeout.text());
   }finally{Reflect.deleteProperty(globalThis,'nodeget');}
 });
+
+// Fixtures exercising the real bundled peer route without an external RPC or Agent.
+const peerA='10000000-0000-4000-8000-000000000001';
+const peerB='10000000-0000-4000-8000-000000000002';
+const peerHidden='10000000-0000-4000-8000-000000000003';
+const peerOffline='10000000-0000-4000-8000-000000000004';
+const peerUnknown='10000000-0000-4000-8000-000000000005';
+const peerIds=[peerA,peerB,peerHidden,peerOffline];
+const peerScope={...env,NODEGET_AGENT_UUIDS:JSON.stringify(peerIds)};
+const peerV4='8.8.4.4', peerV6='2606:4700:4700::1111';
+const taskSecret='task-result-secret-fixture';
+const mapFor=(uuid:string,fields:unknown)=>JSON.stringify({[uuid]:fields});
+function ipResult(ip:unknown,extra:Record<string,unknown>={}){
+  return {result:{task_id:41,agent_uuid:peerB,task_token:taskSecret,timestamp:Date.now(),
+    success:true,error_message:null,task_event_result:{ip},...extra}};
+}
+function mockPeerRPC(blocking:()=>unknown=()=>ipResult([peerV4,peerV6])){
+  const calls:{method:string;params:Record<string,unknown>}[]=[];
+  Object.defineProperty(globalThis,'nodeget',{configurable:true,value:(method:string,p:Record<string,unknown>)=>{
+    calls.push({method,params:p});assert.equal(p.token,peerScope.NODEGET_TOKEN);
+    if(method==='agent_dynamic_data_multi_last_query'){
+      assert.ok(Array.isArray(p.uuids));
+      assert.ok(p.uuids.every(u=>peerIds.includes(u)));
+      return {result:p.uuids.map(uuid=>({uuid,timestamp:Date.now()-(uuid===peerOffline?900_000:0)}))};
+    }
+    if(method==='kv_get_multi_value'){
+      assert.ok(Array.isArray(p.namespace_key));
+      return {result:p.namespace_key.map((r:{namespace:string,key:string})=>{
+        assert.ok(peerIds.includes(r.namespace)&&r.namespace!==peerOffline);
+        assert.ok(['metadata_name','metadata_hidden'].includes(r.key));
+        return {...r,value:r.key==='metadata_hidden'?r.namespace===peerHidden:'fixture-'+r.namespace.slice(-1)};
+      })};
+    }
+    if(method==='task_create_task_blocking'){
+      assert.deepEqual(p,{token:peerScope.NODEGET_TOKEN,target_uuid:peerB,task_type:'ip',timeout_ms:8000});
+      return blocking();
+    }
+    throw Error('Unexpected peer RPC '+method);
+  }});
+  return {calls,ipCalls:()=>calls.filter(x=>x.method==='task_create_task_blocking')};
+}
+let peerRuntime=0;
+async function freshPeerApp():Promise<WorkerModule>{
+  return (await import(artifact.href+'?runtime=peer-'+(++peerRuntime))).default as WorkerModule;
+}
+function peerCall(app:WorkerModule,scope:Record<string,string>,headers:Record<string,string>,payload:unknown,
+  address='192.0.2.61'){
+  return app.onRoute(authReq('peer',address,headers,payload,base+'/index.html'),scope,ctx);
+}
+test('peer IP stays protected: public panel and invalid sessions cannot enumerate or disclose target addresses',async(t)=>{
+  const app=await freshPeerApp();
+  t.mock.method(globalThis,'fetch',()=>{throw Error('external network forbidden')});
+  const m=mockPeerRPC();
+  const map=mapFor(peerB,{ipv4:peerV4,ipv6:peerV6});
+  const pub={NODEGET_TOKEN:env.NODEGET_TOKEN,NODEGET_AGENT_UUIDS:peerScope.NODEGET_AGENT_UUIDS,PEER_TARGETS:map};
+  const protectedEnv={...peerScope,PEER_TARGETS:map};
+  const denied=await peerCall(app,pub,{}, {node:peerA,peer:peerB});
+  assert.equal(denied.status,403);
+  const none=await peerCall(app,protectedEnv,{}, {node:peerA,peer:peerB});
+  assert.equal(none.status,401);
+  const forged=await peerCall(app,protectedEnv,authHeader('forged-fixture'), {node:peerA,peer:peerB});
+  assert.equal(forged.status,401);
+  for(const r of [denied,none,forged]){
+    const raw=await r.text();secretFree(raw);assert.ok(!raw.includes(peerV4)&&!raw.includes(peerV6));
+  }
+  assert.equal(m.calls.length,0);
+  const publicBootstrap=await app.onRoute(authReq('bootstrap','192.0.2.62'),pub,ctx);
+  assert.equal(publicBootstrap.status,200);
+  const raw=await publicBootstrap.text();secretFree(raw);
+  assert.ok(!raw.includes(peerV4)&&!raw.includes(peerV6),'bootstrap cannot enumerate peer IP map');
+  assert.equal(JSON.parse(raw).publicMode,true);
+  assert.equal(m.ipCalls().length,0);
+  const rpc=await app.onCall({action:'peer',node:peerA,peer:peerB},pub,{...ctx,runType:'onCall'}) as Record<string,unknown>;
+  assert.ok(Number(rpc.status)>=400);assert.equal(m.ipCalls().length,0);
+  t.after(()=>Reflect.deleteProperty(globalThis,'nodeget'));
+});
+
+test('one authorized selection obtains only its configured public literal pair, with no IP task',async(t)=>{
+  const app=await freshPeerApp();
+  const m=mockPeerRPC(()=>{throw Error('override must not dispatch')});
+  t.after(()=>Reflect.deleteProperty(globalThis,'nodeget'));
+  const scope={...peerScope,PEER_TARGETS:JSON.stringify({
+    [peerA]:{ipv4:'8.8.8.8'},[peerB]:{ipv4:peerV4,ipv6:peerV6},[peerHidden]:{ipv4:'9.9.9.9'}
+  })};
+  const s=await remember(app,'192.0.2.63',scope);
+  const bootstrap=await app.onRoute(authReq('bootstrap','192.0.2.63',authHeader(s.sessionToken)),scope,ctx);
+  assert.equal(bootstrap.status,200);
+  const initial=await bootstrap.text();secretFree(initial);
+  assert.ok(!initial.includes(peerV4)&&!initial.includes(peerV6)&&!initial.includes(peerHidden));
+  m.calls.length=0;
+  const r=await peerCall(app,scope,authHeader(s.sessionToken),{node:peerA,peer:peerB});
+  assert.equal(r.status,200);
+  assert.equal(forwarded(r).get('cache-control'),'no-store');
+  const raw=await r.text();secretFree(raw);
+  assert.deepEqual(JSON.parse(raw),{ipv4:peerV4,ipv6:peerV6,source:'override'});
+  assert.equal(m.ipCalls().length,0);
+  assert.ok(m.calls.some(x=>x.method==='agent_dynamic_data_multi_last_query'));
+  assert.ok(!raw.includes('8.8.8.8')&&!raw.includes('9.9.9.9')&&!raw.includes(s.sessionToken));
+});
+
+test('peer selection rejects own, hidden, offline and unscoped nodes before address discovery',async(t)=>{
+  const app=await freshPeerApp(), m=mockPeerRPC();
+  t.after(()=>Reflect.deleteProperty(globalThis,'nodeget'));
+  const scope={...peerScope,PEER_TARGETS:JSON.stringify(Object.fromEntries(peerIds.map(id=>[id,{ipv4:peerV4}])))};
+  const s=await remember(app,'192.0.2.64',scope);
+  for(const [request,status] of [
+    [{node:peerA,peer:peerA},400],
+    [{node:peerA,peer:peerHidden},404],
+    [{node:peerHidden,peer:peerB},404],
+    [{node:peerA,peer:peerOffline},404],
+    [{node:peerOffline,peer:peerB},404],
+    [{node:peerA,peer:peerUnknown},404],
+    [{node:peerUnknown,peer:peerB},404],
+    [{node:peerA,peer:[peerB]},400],
+    [{node:peerA,peer:peerB,target:'10.0.0.1'},400],
+    [{node:peerA,peer:'bad-fixture-id'},400],
+  ] as const){
+    const r=await peerCall(app,scope,authHeader(s.sessionToken),request);
+    assert.equal(r.status,status,JSON.stringify(request));
+    const raw=await r.text();secretFree(raw);assert.ok(!raw.includes(peerV4));assert.equal(m.ipCalls().length,0);
+  }
+});
+
+test('configured peer override refuses nonpublic and wrong-family literals, malformed maps and hostnames',async(t)=>{
+  const bad=[
+    {ipv4:'127.0.0.1'},{ipv4:'169.254.169.254'},{ipv4:'10.0.0.1'},
+    {ipv4:'100.64.0.1'},{ipv4:'192.0.2.7'},{ipv4:'localhost'},
+    {ipv4:peerV6},{ipv6:peerV4},{ipv6:'fe80::1'},{ipv6:'::ffff:8.8.8.8'},
+  ];
+  const m=mockPeerRPC(()=>{throw Error('invalid override must not fall through to native IP task')});
+  t.after(()=>Reflect.deleteProperty(globalThis,'nodeget'));
+  for(const raw of [...bad.map(x=>mapFor(peerB,x)),'[not-json]']){
+    const app=await freshPeerApp(), scope={...peerScope,PEER_TARGETS:raw};
+    const r=await peerCall(app,scope,{'X-LG-Passcode':env.ACCESS_PASSCODE},{node:peerA,peer:peerB});
+    assert.equal(r.status,503,raw);secretFree(await r.text());
+    assert.equal(m.ipCalls().length,0);
+  }
+});
+
+test('native peer discovery uses exactly one blocking singleton ip task for the selected destination',async(t)=>{
+  const app=await freshPeerApp(), m=mockPeerRPC();
+  t.after(()=>Reflect.deleteProperty(globalThis,'nodeget'));
+  t.mock.method(globalThis,'fetch',()=>{throw Error('external network forbidden')});
+  const s=await remember(app,'192.0.2.65',peerScope);
+  const r=await peerCall(app,peerScope,authHeader(s.sessionToken),{node:peerA,peer:peerB});
+  assert.equal(r.status,200);
+  const raw=await r.text();secretFree(raw);
+  assert.ok(!raw.includes(taskSecret)&&!raw.includes(s.sessionToken));
+  assert.deepEqual(JSON.parse(raw),{ipv4:peerV4,ipv6:peerV6,source:'ip'});
+  assert.equal(m.ipCalls().length,1);
+});
+
+test('native peer task results are validated for shape, family, public addresses and destination identity',async(t)=>{
+  const entries:[unknown,number,Record<string,unknown>?][]=[
+    [[null,peerV6],200,{ipv4:null,ipv6:peerV6,source:'ip'}],
+    [[peerV4,null],200,{ipv4:peerV4,ipv6:null,source:'ip'}],
+    [[null,null],422],
+    [['127.0.0.1','::1'],422],
+    [['127.0.0.1',peerV6],200,{ipv4:null,ipv6:peerV6,source:'ip'}],
+    [[peerV6,peerV4],502],
+    [{'ipv4':peerV4,'ipv6':peerV6},502],
+    [[peerV4],502],
+    [[peerV4,peerV6,'extra'],502],
+    [[42,null],502],
+  ];
+  t.after(()=>Reflect.deleteProperty(globalThis,'nodeget'));
+  for(const [ip,status,expected] of entries){
+    const app=await freshPeerApp(), m=mockPeerRPC(()=>ipResult(ip));
+    const r=await peerCall(app,peerScope,{'X-LG-Passcode':env.ACCESS_PASSCODE},{node:peerA,peer:peerB});
+    const raw=await r.text();
+    assert.equal(r.status,status,JSON.stringify(ip)+' '+raw);
+    secretFree(raw);assert.ok(!raw.includes(taskSecret));
+    if(expected)assert.deepEqual(JSON.parse(raw),expected);
+    else assert.ok(!raw.includes(peerV4)&&!raw.includes(peerV6)&&!raw.includes('127.0.0.1'));
+    assert.equal(m.ipCalls().length,1);
+  }
+  for(const malformed of [{agent_uuid:peerA},{task_id:0},{task_event_result:{execute:'forged-result'}}]){
+    const app=await freshPeerApp(), m=mockPeerRPC(()=>ipResult([peerV4,peerV6],malformed));
+    const r=await peerCall(app,peerScope,{'X-LG-Passcode':env.ACCESS_PASSCODE},{node:peerA,peer:peerB});
+    assert.equal(r.status,502);secretFree(await r.text());assert.equal(m.ipCalls().length,1);
+  }
+});
+
+test('peer denied, disabled, timed-out or lost RPC never dispatches a second task or fallback',async(t)=>{
+  const fails:[()=>unknown,number][]=[
+    [()=>({error:{code:102,message:'Permission Denied: Missing permission '+env.NODEGET_TOKEN}}),503],
+    [()=>ipResult(null,{success:false,error_message:'Task not allowed',task_event_result:null}),403],
+    [()=>({error:{code:999,message:'Task 41 timed out after 8000ms'}}),504],
+    [()=>{throw Error('fixture transport disconnected '+env.NODEGET_TOKEN);},502],
+  ];
+  t.after(()=>Reflect.deleteProperty(globalThis,'nodeget'));
+  for(const [answer,status] of fails){
+    const app=await freshPeerApp(), m=mockPeerRPC(answer);
+    const r=await peerCall(app,peerScope,{'X-LG-Passcode':env.ACCESS_PASSCODE},{node:peerA,peer:peerB});
+    const raw=await r.text();assert.equal(r.status,status,raw);secretFree(raw);assert.ok(!raw.includes(taskSecret));
+    assert.equal(m.ipCalls().length,1);
+    assert.ok(!m.calls.some(x=>x.method==='task_create_task'||x.method==='task_query'));
+  }
+});
+
+test('peer IP task in flight or uncertain after timeout keeps a destination-specific lease; completed task releases it',async(t)=>{
+  const app=await freshPeerApp();
+  let resolveFirst:(v:unknown)=>void=()=>{};
+  let firstDispatched:()=>void=()=>{};
+  const ready=new Promise<void>(r=>{firstDispatched=r;});
+  let attempts=0,now=Date.now();
+  t.mock.method(Date,'now',()=>now);
+  const m=mockPeerRPC(()=>{
+    if(++attempts===1)return new Promise(r=>{resolveFirst=r;firstDispatched();});
+    if(attempts===2)return {error:{code:999,message:'Task 41 timed out after 8000ms'}};
+    return ipResult([peerV4,null]);
+  });
+  t.after(()=>Reflect.deleteProperty(globalThis,'nodeget'));
+  const load=(socket:string)=>peerCall(app,peerScope,{'X-LG-Passcode':env.ACCESS_PASSCODE},{node:peerA,peer:peerB},socket);
+  const first=load('192.0.2.66');
+  try{
+    await ready;
+    const duplicate=await load('192.0.2.67');assert.equal(duplicate.status,429);
+    assert.equal(m.ipCalls().length,1);
+  }finally{resolveFirst(ipResult([peerV4,null]));}
+  assert.equal((await first).status,200);
+  assert.equal((await load('192.0.2.66')).status,504);
+  assert.equal((await load('192.0.2.67')).status,429);
+  assert.equal(m.ipCalls().length,2,'unknown completion must not permit retry');
+  now+=600_001;
+  assert.equal((await load('192.0.2.67')).status,200);
+  assert.equal(m.ipCalls().length,3);
+});
