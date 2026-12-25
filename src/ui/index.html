@@ -12,50 +12,62 @@
 <body>
   <header class="mast"><div class="shell mastrow">
     <div class="brand">
-      <svg class="logo" viewBox="0 0 32 32" width="28" height="28" aria-hidden="true"><rect x="1.5" y="1.5" width="29" height="29" rx="8"/><path d="M7 17.5h4.2l2.6-6.4 3.6 12.2 2.8-7.4H25"/></svg>
+      <svg class="logo" viewBox="0 0 32 32" width="22" height="22" aria-hidden="true"><rect x="1.5" y="1.5" width="29" height="29" rx="7"/><path d="M7 17.5h4.2l2.6-6.4 3.6 12.2 2.8-7.4H25"/></svg>
       <div class="brand-text"><span class="brand-kicker">NodeGet</span><b>Looking Glass</b></div>
     </div>
     <div class="mast-tools">
       <span id="scope" class="scope" hidden></span>
       <button id="themeToggle" class="iconbtn" type="button" aria-label="切换到深色主题" title="切换主题">
-        <svg class="icon-sun" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M3 12h2M19 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
-        <svg class="icon-moon" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M16.5 13.5A7 7 0 0 1 10 4.2 7.2 7.2 0 1 0 19.8 14a6.8 6.8 0 0 1-3.3-.5z"/></svg>
+        <svg class="icon-sun" viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M3 12h2M19 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+        <svg class="icon-moon" viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path d="M16.5 13.5A7 7 0 0 1 10 4.2 7.2 7.2 0 1 0 19.8 14a6.8 6.8 0 0 1-3.3-.5z"/></svg>
       </button>
     </div>
   </div></header>
   <main class="shell">
-    <section class="hero" aria-labelledby="heading">
-      <div>
-        <p class="kicker">网络诊断</p>
-        <h1 id="heading">从「<span id="nodeName">节点</span>」发起实时诊断</h1>
-        <p class="intro">选择探针，查看从这台服务器出发的延迟、解析与路由。</p>
-      </div>
-      <div class="nodebox">
-        <label for="nodes"><span class="live-dot" aria-hidden="true"></span>在线探针</label>
-        <select id="nodes" disabled><option>正在加载节点…</option></select>
-      </div>
-    </section>
     <form id="access" class="card access" hidden>
-      <div class="access-copy"><h2>输入访问口令</h2><p>此面板需要口令。口令仅在本页内存中使用，不会写入 Cookie。</p></div>
+      <div class="lockmark" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg></div>
+      <div class="access-copy"><h2>输入访问口令</h2><p>此面板已锁定。口令仅保存在本页内存中，不会写入 Cookie。</p></div>
       <div class="access-row">
         <label class="sr" for="pass">访问口令</label>
         <input id="pass" type="password" maxlength="256" autocomplete="off" required placeholder="访问口令">
-        <button class="primary" type="submit">解锁面板</button>
+        <button class="primary" type="submit"><svg class="play" viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M4.2 2.8v10.4L13 8z"/></svg>解锁面板</button>
       </div>
     </form>
     <div id="bootNotice" class="callout" hidden><span id="bootText"></span> <button type="button" class="linkbtn" id="retry">重新加载</button></div>
-    <nav class="tabs" role="tablist" aria-label="诊断工具" id="tabs"></nav>
-    <section class="card command" role="tabpanel" id="panel" tabindex="0">
-      <div class="sectionrow"><span class="overline" id="modeCode">01 / PING</span></div>
-      <h2 id="modeTitle">Ping 延迟</h2><p id="modeHelp" class="muted"></p>
-      <form id="runForm"><div class="inputrow"><div id="targetbox" class="targetbox"><label id="targetLabel" for="target">诊断目标</label><input id="target" type="text" spellcheck="false" maxlength="2048" autocomplete="off" autocapitalize="off" placeholder="例如：1.1.1.1"></div>
-        <button id="run" type="submit" class="primary start" disabled>开始诊断</button>
-        <button id="stop" type="button" class="secondary" hidden>取消</button></div>
-      <div class="presets" id="presets"></div></form>
+    <section class="card console" id="console">
+      <div class="console-top">
+        <div>
+          <h1 id="heading">从「<span id="nodeName">节点</span>」发起实时诊断</h1>
+          <p class="intro">选择探针，查看从这台服务器出发的延迟、解析与路由。</p>
+        </div>
+        <div class="nodebox">
+          <label for="nodes"><span class="live-dot" aria-hidden="true"></span>在线探针</label>
+          <select id="nodes" disabled><option>正在加载节点…</option></select>
+        </div>
+      </div>
+      <div class="tabs-wrap"><nav class="tabs" role="tablist" aria-label="诊断工具" id="tabs"></nav></div>
+      <div role="tabpanel" id="panel" tabindex="0">
+        <p class="sr" id="modeCode">01 / PING</p>
+        <h2 class="sr" id="modeTitle">Ping 延迟</h2>
+        <p id="modeHelp" class="muted"></p>
+        <form id="runForm"><div class="inputrow"><div id="targetbox" class="targetbox"><label class="sr" id="targetLabel" for="target">诊断目标</label><input id="target" type="text" spellcheck="false" maxlength="2048" autocomplete="off" autocapitalize="off" placeholder="例如：1.1.1.1"></div>
+          <button id="run" type="submit" class="primary start" disabled><svg class="play" viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M4.2 2.8v10.4L13 8z"/></svg>开始诊断</button>
+          <button id="stop" type="button" class="secondary" hidden>取消</button></div>
+        <div class="presets" id="presets"></div></form>
+      </div>
     </section>
-    <section class="card results" aria-labelledby="resultTitle"><div class="sectionrow resulthead"><div><div class="overline">结果</div><h2 id="resultTitle">诊断结果</h2></div>
-      <div class="copybar" id="copybar" hidden><label class="sr" for="format">报告格式</label><select id="format"><option value="md">Markdown</option><option value="text">纯文本</option></select><button id="copy" class="secondary" type="button">复制报告</button></div></div>
-      <div id="status" role="status" aria-live="polite"></div><div id="output"></div>
+    <section class="card results" aria-labelledby="resultTitle">
+      <div class="resulthead">
+        <div class="result-copy">
+          <h2 id="resultTitle">诊断报告</h2>
+          <p id="resultSub" class="result-sub">尚无测量结果</p>
+        </div>
+        <div class="result-tools">
+          <span id="status" class="status" role="status" aria-live="polite" hidden></span>
+          <div class="copybar" id="copybar" hidden><label class="sr" for="format">报告格式</label><select id="format"><option value="md">Markdown</option><option value="text">纯文本</option></select><button id="copy" class="secondary" type="button">复制报告</button></div>
+        </div>
+      </div>
+      <div id="output"></div>
       <div id="copyFallback" hidden><label for="reportText">浏览器未允许写入剪贴板，请手动复制：</label><textarea id="reportText" rows="8" readonly></textarea></div>
     </section>
     <noscript><p class="callout">诊断面板需要开启 JavaScript。</p></noscript>

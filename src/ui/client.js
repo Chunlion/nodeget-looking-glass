@@ -73,9 +73,11 @@
     }
     return payload;
   }
-  function status(text = '', error = false) {
-    $('status').className = 'status' + (error ? ' error' : '');
-    $('status').textContent = text;
+  function status(text = '', error = false, running = false) {
+    const node = $('status');
+    node.className = 'status' + (error ? ' error' : running ? ' run' : text ? ' ok' : '');
+    node.textContent = text;
+    node.hidden = !text;
   }
   const enabled = () => initialized && $('nodes').value && !active;
   function refreshButtons() {
@@ -84,19 +86,22 @@
   }
   function idleState() {
     const idle = el('div', undefined, 'idle');
-    const glyph = el('b', 'READY'); glyph.setAttribute('aria-hidden', 'true');
-    idle.append(glyph, el('p', '尚无测量结果。选择节点后开始诊断。'));
+    idle.append(el('b', 'READY'), el('p', '尚无测量结果。选择节点后开始诊断。'));
     return idle;
   }
   function runningState() {
     const box = el('div', undefined, 'running');
-    const pulse = el('div', undefined, 'pulse'); pulse.setAttribute('aria-hidden', 'true');
-    box.append(pulse, el('b', 'RUNNING'), el('p', '正在从所选节点测量，请稍候…'));
+    box.append(el('b', 'RUNNING'), el('p', '正在从所选节点测量，请稍候…'));
     return box;
+  }
+  function setReportHead(title, sub) {
+    $('resultTitle').textContent = title;
+    $('resultSub').textContent = sub;
   }
   function resetResults() {
     report = null; $('copybar').hidden = true; $('copyFallback').hidden = true;
     $('reportText').value = ''; status();
+    setReportHead('诊断报告', '尚无测量结果');
     $('output').replaceChildren(idleState());
   }
   function stopRun(message) {
@@ -111,6 +116,7 @@
   }
   function lock(message) {
     passcode = ''; $('pass').value = ''; initialized = false; nodes = []; shortcuts = [];
+    document.body.classList.add('locked');
     $('scope').hidden = true; $('nodes').disabled = true;
     $('nodes').replaceChildren(new Option('请先解锁', '')); $('nodeName').textContent = '节点';
     $('presets').replaceChildren(); $('access').hidden = false; $('bootNotice').hidden = !message;
@@ -132,6 +138,7 @@
       if (nodes.some((x) => x.id === selectedNode)) $('nodes').value = selectedNode;
       if (!nodes.length) $('nodes').append(new Option('没有在线节点', ''));
       $('nodes').disabled = !nodes.length; initialized = true; $('access').hidden = true;
+      document.body.classList.remove('locked');
       $('scope').textContent = data.publicMode ? '公开模式 · 仅限预设目标' : '口令模式 · 单目标诊断';
       $('scope').hidden = false;
       $('retry').hidden = false;
@@ -169,11 +176,13 @@
     if (mode === 'carriers') return;
     for (const entry of shortcuts) {
       const value = presetFor(entry.target); if (!value) continue;
-      const button = el('button', entry.label, 'preset'); button.type = 'button'; button.title = value;
+      const button = el('button', undefined, 'preset'); button.type = 'button'; button.title = value;
+      button.setAttribute('aria-label', entry.label);
+      button.append(el('span', entry.label, 'preset-name'), el('span', value, 'preset-value'));
       button.addEventListener('click', () => { $('target').value = value; $('target').focus(); });
       box.append(button);
     }
-    if (box.childElementCount) box.prepend(el('small', '快捷目标'));
+    if (box.childElementCount) box.prepend(el('small', '快捷目标:'));
   }
   function choose(key, first = false) {
     if (mode === key && !first) return;
@@ -215,9 +224,11 @@
     const box = el('div', undefined, 'metrics');
     for (const [k,v,tier] of pairs) {
       const item = el('div', undefined, 'metric' + (tier ? ' ' + tier : ''));
-      item.append(el('small', k), el('strong', val(v))); box.append(item);
+      const strong = el('strong');
+      if (v instanceof Node) strong.append(v); else strong.textContent = val(v);
+      item.append(el('small', k), strong); box.append(item);
     }
-    out.append(box); report.metrics.push(...pairs.map(([k,v]) => [k,val(v)]));
+    out.append(box); report.metrics.push(...pairs.map(([k,v]) => [k, v instanceof Node ? v.textContent : val(v)]));
   }
   function recordTable(cols, rows) {
     report.tables.push({ cols, rows: rows.map((row) => row.map((v) => v instanceof Node ? v.textContent : val(v))) });
@@ -229,22 +240,29 @@
     const body = t.createTBody(), plain = [];
     rows.forEach((row) => {
       const tr = body.insertRow(), cells = [];
+      if (cls === 'hops') tr.className = 'hop' + ((row[1] instanceof Node ? row[1].textContent : row[1]) === '*' ? ' timeout' : '');
       row.forEach((v) => { const cell = tr.insertCell(); if (v instanceof Node) cell.append(v); else cell.textContent = val(v); cells.push(cell.textContent); });
       plain.push(cells);
     });
     scroll.append(t); out.append(scroll); report.tables.push({cols, rows:plain});
   }
-  function svgBar(pct, fillClass, trackClass) {
+  function svgBar(pct, fillClass) {
     const ns = 'http://www.w3.org/2000/svg', svg = document.createElementNS(ns, 'svg');
-    svg.setAttribute('viewBox', '0 0 100 8'); svg.setAttribute('preserveAspectRatio', 'none'); svg.setAttribute('aria-hidden', 'true');
-    const track = document.createElementNS(ns, 'line'); track.setAttribute('class', trackClass); track.setAttribute('x1', '0'); track.setAttribute('x2', '100'); track.setAttribute('y1', '4'); track.setAttribute('y2', '4'); track.setAttribute('stroke-width', '8');
+    svg.setAttribute('viewBox', '0 0 100 6'); svg.setAttribute('preserveAspectRatio', 'none'); svg.setAttribute('aria-hidden', 'true');
+    const track = document.createElementNS(ns, 'line'); track.setAttribute('class', 'rtt-track'); track.setAttribute('x1', '0'); track.setAttribute('x2', '100'); track.setAttribute('y1', '3'); track.setAttribute('y2', '3');
     svg.append(track);
     if (pct > 0) {
-      const part = document.createElementNS(ns, 'rect'); part.setAttribute('class', fillClass);
-      part.setAttribute('x', '0'); part.setAttribute('y', '1'); part.setAttribute('height', '6'); part.setAttribute('width', String(Math.max(2, Math.min(100, pct))));
+      const part = document.createElementNS(ns, 'rect'); part.setAttribute('class', 'rtt-fill ' + fillClass);
+      part.setAttribute('x', '0'); part.setAttribute('y', '1'); part.setAttribute('height', '4'); part.setAttribute('width', String(Math.max(2, Math.min(100, pct))));
       svg.append(part);
     }
     return svg;
+  }
+  function rttCell(avg, detail, max) {
+    const wrap = el('div', undefined, 'rtt');
+    wrap.append(svgBar(Number.isFinite(avg) && max > 0 ? 100 * avg / max : 0, latencyTier(avg)));
+    wrap.append(el('span', detail, 'rtt-val num ' + latencyTier(avg)));
+    return wrap;
   }
   function waterfall(out, stages, total) {
     const summary = []; let offset = 0;
@@ -267,53 +285,45 @@
     const wrap = el('div', undefined, 'spark');
     const finite = samples.filter((v) => typeof v === 'number' && Number.isFinite(v));
     const max = finite.length ? Math.max(...finite, 1) : 1;
-    const ns = 'http://www.w3.org/2000/svg', svg = document.createElementNS(ns, 'svg');
-    svg.setAttribute('viewBox', '0 0 ' + Math.max(samples.length, 1) * 16 + ' 36'); svg.setAttribute('aria-hidden', 'true');
+    const bars = el('div', undefined, 'spark-bars');
+    const axis = el('div', undefined, 'spark-axis');
+    const ns = 'http://www.w3.org/2000/svg';
     samples.forEach((v, i) => {
+      const miss = !(typeof v === 'number' && Number.isFinite(v));
+      const col = el('div', undefined, 'spark-col');
+      const svg = document.createElementNS(ns, 'svg');
+      svg.setAttribute('viewBox', '0 0 20 48'); svg.setAttribute('aria-hidden', 'true');
       const rect = document.createElementNS(ns, 'rect');
-      const tier = latencyTier(v);
-      rect.setAttribute('class', 'spark-fill ' + tier);
-      const h = typeof v === 'number' && Number.isFinite(v) ? Math.max(4, 30 * v / max) : 6;
-      rect.setAttribute('x', String(i * 16 + 3)); rect.setAttribute('y', String(34 - h)); rect.setAttribute('width', '10'); rect.setAttribute('height', String(h));
+      const h = miss ? 4 : Math.max(6, 44 * v / max);
+      rect.setAttribute('class', 'spark-fill ' + latencyTier(v));
+      rect.setAttribute('x', '4'); rect.setAttribute('y', String(48 - h)); rect.setAttribute('width', '12'); rect.setAttribute('height', String(h));
       rect.setAttribute('rx', '2');
-      svg.append(rect);
+      svg.append(rect); col.append(svg); bars.append(col);
+      axis.append(el('span', miss ? '×' : '#' + (i + 1), miss ? 'spark-miss' : ''));
     });
-    wrap.append(svg); return wrap;
+    wrap.append(bars, axis); return wrap;
   }
   function asnCell(hop) {
     if (!hop.asn) return val(hop.operator);
     const wrap = el('span'); const i = knownAsn.indexOf(hop.asn), label = hop.badge?.label;
-    const badge = el('span', hop.asn + (label && label !== hop.asn ? ' · ' + label : ''), 'tag'+(i === -1 ? '' : ' c'+i));
-    wrap.append(badge); if (hop.operator && hop.operator !== label) wrap.append(document.createTextNode(' ' + hop.operator)); return wrap;
+    const badge = el('span', hop.asn, 'tag' + (i === -1 ? '' : ' c' + i));
+    wrap.append(badge);
+    if (label && label !== hop.asn) wrap.append(document.createTextNode(' '), el('span', label, 'tag' + (i === -1 ? '' : ' c' + i)));
+    if (hop.operator && hop.operator !== label && hop.operator !== hop.asn && !(label && label.includes(hop.operator))) wrap.append(document.createTextNode(' ' + hop.operator));
+    if (hop.location) wrap.append(el('span', hop.location, 'hop-loc'));
+    return wrap;
   }
-  function hopList(hops) {
+  function hopList(out, hops) {
     const max = Math.max(1, ...hops.map((h) => Number.isFinite(h.avgMs) ? h.avgMs : 0));
-    const list = el('div', undefined, 'hops');
-    const head = el('div', undefined, 'hop hop-head');
-    head.append(el('div', 'TTL', 'hop-ttl'), el('div', '跳点'), el('div', 'RTT'));
-    list.append(head);
-    const plain = [];
-    for (const h of hops) {
+    const rows = hops.map((h) => {
       const timeout = !h.ip;
-      const row = el('div', undefined, 'hop' + (timeout ? ' timeout' : ''));
-      const id = el('div');
-      id.append(el('div', h.ip || '*', 'hop-ip'));
-      const meta = el('div', undefined, 'hop-meta');
-      const asn = asnCell(h); if (asn instanceof Node) meta.append(asn); else if (h.asn || h.operator) meta.append(el('span', asn, 'tag'));
-      if (h.location) meta.append(el('span', h.location, 'hop-loc'));
-      if (timeout) meta.append(el('span', '超时', 'badge warn'));
-      id.append(meta);
-      const rtt = el('div', undefined, 'rtt');
-      const avg = timeout ? null : h.avgMs;
-      rtt.append(svgBar(Number.isFinite(avg) ? 100 * avg / max : 0, 'rtt-fill ' + latencyTier(avg), 'rtt-track'));
-      const detail = h.rtts?.length ? h.rtts.map(ms).join(' / ') : ms(avg);
-      rtt.append(el('div', timeout ? '*' : detail, 'rtt-val num ' + latencyTier(avg)));
-      row.append(el('div', String(h.ttl), 'hop-ttl'), id, rtt);
-      list.append(row);
-      plain.push([h.ttl, h.ip || '*', (h.asn || '') + (h.operator ? ' ' + h.operator : ''), h.location, timeout ? '*' : detail]);
-    }
-    recordTable(['TTL','跳点 IP','自治系统与运营商 (ASN)','归属地','RTT 延迟'], plain);
-    return list;
+      const ttl = el('span', '#' + h.ttl, 'ttl');
+      const ip = el('span', h.ip || '*');
+      const asn = asnCell(h);
+      const detail = timeout ? '*' : (h.rtts?.length ? h.rtts.map(ms).join(' / ') : ms(h.avgMs));
+      return [ttl, ip, asn, rttCell(timeout ? null : h.avgMs, detail, max)];
+    });
+    table(out, ['TTL', '跳点 IP', 'ASN / 归属', 'RTT'], rows, 'hops');
   }
   function carrierBoard(rows) {
     const groups = [
@@ -326,14 +336,15 @@
     const paint = (title, items) => {
       const card = el('article', undefined, 'carrier');
       const head = el('div', undefined, 'carrier-head');
-      head.append(el('h3', title), el('span', items.length + ' 项目标', 'chip'));
+      head.append(el('h3', title), el('span', items.length + ' 项目标', 'badge'));
       card.append(head);
       const list = el('div', undefined, 'carrier-list');
       for (const r of items) {
         const row = el('div', undefined, 'carrier-row');
         row.append(el('div', r.label, 'carrier-city'));
         const stats = el('div', undefined, 'carrier-stats');
-        stats.append(el('span', ms(r.avgMs), 'num ' + latencyTier(r.avgMs)), el('span', num(r.lossPercent, '%') + ' 丢包', 'num'));
+        const lossTier = r.lossPercent > 0 ? (r.lossPercent >= 50 ? 'bad' : 'warn') : '';
+        stats.append(el('span', ms(r.avgMs), 'num ' + latencyTier(r.avgMs)), el('span', num(r.lossPercent, '%') + ' 丢包', 'num ' + lossTier));
         row.append(stats, el('div', r.target, 'path'), el('div', (r.asns || []).join(' → ') || '未取得', 'path'));
         if (r.notice) row.append(el('div', r.notice, 'note'));
         list.append(row);
@@ -351,28 +362,29 @@
       r.label, r.target, ms(r.avgMs), num(r.lossPercent, '%'), (r.asns || []).join(' → ') || '未取得', r.notice]));
     return board;
   }
-  function summaryStrip(result, context) {
-    const strip = el('div', undefined, 'resultmeta');
-    const add = (label, value) => { const chip = el('span', undefined, 'chip'); chip.append(document.createTextNode(label + ' '), el('b', val(value))); strip.append(chip); };
-    add('节点', report.node); add('目标', report.target); add('来源', report.source);
-    if (result.ip) add('解析 IP', result.ip);
-    strip.append(el('span', new Date(report.time).toLocaleTimeString(), 'chip'));
-    return strip;
+  function httpStatusCell(code) {
+    if (typeof code !== 'number') return val(code);
+    const wrap = el('span');
+    const tier = code >= 200 && code < 300 ? 'ok' : code >= 400 ? (code >= 500 ? 'bad' : 'warn') : 'warn';
+    wrap.append(document.createTextNode(String(code) + ' '), el('span', code >= 200 && code < 300 ? '2xx' : code >= 500 ? '5xx' : code >= 400 ? '4xx' : 'HTTP', 'badge ' + tier));
+    return wrap;
   }
   function render(result, context) {
     if (!result || result.mode !== context.mode) throw new Error('主控返回了不匹配的诊断结果。');
     const out = $('output'); out.replaceChildren();
     report = {name:views[result.mode][1], node:context.node, target:result.target || context.target || '预设三网目标',
       time:new Date().toISOString(), source:sourceNames[result.source] || val(result.source), notes:[],metrics:[],tables:[]};
-    out.append(summaryStrip(result, context)); addNotes(out,result.notice);
+    setReportHead('诊断报告 · ' + report.name + ' · ' + report.target, (result.ip ? '目标解析: ' + result.ip + ' · ' : '') + report.node + ' · ' + report.source);
+    addNotes(out,result.notice);
     switch (result.mode) {
       case 'http': {
         if (result.source === 'tcp_ping') {
           metrics(out,[['TCP 握手',ms(result.tcpMs),latencyTier(result.tcpMs)],['HTTP 响应','未测量']]); break;
         }
-        const ok = typeof result.status === 'number' && result.status >= 200 && result.status < 400;
-        metrics(out,[['状态码',val(result.status), ok ? 'fast' : 'slow'],['协议版本',val(result.version)],['解析 IP',val(result.ip)],
-          ['首字节 TTFB',ms(result.ttfbMs),latencyTier(result.ttfbMs)],['总耗时',ms(result.totalMs),latencyTier(result.totalMs)]]);
+        const code = result.status;
+        const statusTier = typeof code === 'number' && code >= 200 && code < 300 ? 'ok' : typeof code === 'number' && code >= 500 ? 'bad' : 'warn';
+        metrics(out,[['状态码', httpStatusCell(code), statusTier],['协议版本',val(result.version)],['解析 IP',val(result.ip)],
+          ['首字节 TTFB',ms(result.ttfbMs),'lead'],['总耗时',ms(result.totalMs),latencyTier(result.totalMs)]]);
         if ([result.dnsMs,result.tcpMs,result.tlsMs,result.waitMs,result.transferMs].some(Number.isFinite)) {
           out.append(header('DNS 单独测量，不计入下方 HTTP 时间轴。TTFB 为累计耗时。'));
           waterfall(out,[['DNS 单测',result.dnsMs,true],['TCP',result.tcpMs],['TLS',result.tlsMs],['等首字节',result.waitMs],['响应传输',result.transferMs]],result.totalMs);
@@ -380,28 +392,30 @@
         break;
       }
       case 'ping': {
-        metrics(out,[['最小',ms(result.minMs),latencyTier(result.minMs)],['平均',ms(result.avgMs),latencyTier(result.avgMs)],['最大',ms(result.maxMs),latencyTier(result.maxMs)],['抖动',ms(result.jitterMs)],
-          ['丢包',num(result.lossPct,'%'), result.lossPct > 0 ? 'slow' : 'fast'],['回包 / 发包',num(result.received)+' / '+num(result.sent)]]);
+        const lossTier = result.lossPct > 0 ? (result.lossPct >= 50 ? 'bad' : 'warn') : 'ok';
+        metrics(out,[['平均',ms(result.avgMs),'lead'],['最小',ms(result.minMs),latencyTier(result.minMs)],['最大',ms(result.maxMs),latencyTier(result.maxMs)],['抖动',ms(result.jitterMs)],
+          ['丢包',num(result.lossPct,'%'), lossTier],['回包 / 发包',num(result.received)+' / '+num(result.sent)]]);
         if (Array.isArray(result.samples) && result.samples.length) {
           out.append(sparkline(result.samples));
-          table(out,['探测序号','响应','往返延迟'],result.samples.map((v,i)=>[i+1, v === null ? '无应答':'应答',ms(v)]));
+          table(out,['探测序号','响应','往返延迟'],result.samples.map((v,i)=>['#' + (i+1), v === null ? '无应答':'应答',ms(v)]));
         } else addNotes(out,'当前结果没有逐包数据。');
         break;
       }
       case 'trace': {
         const hops = Array.isArray(result.hops) ? result.hops : [];
         const reached = hops.filter((h) => h.ip).length;
-        metrics(out,[['跳数', hops.length],['有效跳点', reached],['末跳延迟', ms(hops.filter((h) => Number.isFinite(h.avgMs)).at(-1)?.avgMs), latencyTier(hops.filter((h) => Number.isFinite(h.avgMs)).at(-1)?.avgMs)]]);
+        const last = hops.filter((h) => Number.isFinite(h.avgMs)).at(-1)?.avgMs;
+        metrics(out,[['跳数', hops.length],['有效跳点', reached],['末跳延迟', ms(last), 'lead']]);
         if (!hops.length) addNotes(out,'本次路由没有返回跳点。');
-        else out.append(hopList(hops));
+        else hopList(out, hops);
         if (hops.some((h)=>h.asn === 'AS4809')) out.append(header('AS4809 表示经过 CN2，单个 ASN 不能证明该线路是 GIA。'));
         break;
       }
       case 'tcp':
-        metrics(out,[['握手状态',result.connected === true ? '已连接' : result.connected === false ? '未连接' : '未报告', result.connected === true ? 'fast' : 'slow'],['握手延迟',ms(result.latencyMs),latencyTier(result.latencyMs)]]); break;
+        metrics(out,[['握手状态',result.connected === true ? '已连接' : result.connected === false ? '未连接' : '未报告', result.connected === true ? 'ok' : 'bad'],['握手延迟',ms(result.latencyMs),'lead']]); break;
       case 'dns': {
         const sources = Array.isArray(result.sources) ? result.sources : [];
-        metrics(out,[['解析源数量',sources.length],['跨源一致性',result.consistent === true ? '一致' : result.consistent === false ? '有差异' : '不能比较', result.consistent === false ? 'medium' : 'fast']]);
+        metrics(out,[['解析源数量',sources.length],['跨源一致性',result.consistent === true ? '一致' : result.consistent === false ? '有差异' : '不能比较', result.consistent === false ? 'warn' : 'ok']]);
         addNotes(out,result.note);
         const rows = [];
         for (const resolver of sources) {
@@ -414,20 +428,22 @@
       case 'carriers': {
         const data = Array.isArray(result.rows) ? result.rows : [];
         const ok = data.filter((r) => Number.isFinite(r.avgMs)).length;
-        metrics(out,[['完成目标', ok + ' / ' + data.length],['最低延迟', ms(Math.min(...data.map((r) => r.avgMs).filter(Number.isFinite))), 'fast']]);
+        const lowest = data.map((r) => r.avgMs).filter(Number.isFinite);
+        metrics(out,[['完成目标', ok + ' / ' + data.length],['最低延迟', lowest.length ? ms(Math.min(...lowest)) : '—', 'lead']]);
         if (!data.length) addNotes(out,'未返回三网测量结果。');
         else out.append(carrierBoard(data));
         break;
       }
     }
-    $('copybar').hidden = false; $('copyFallback').hidden = true; status('诊断已完成。');
+    $('copybar').hidden = false; $('copyFallback').hidden = true; status('完成');
   }
   $('runForm').addEventListener('submit',async(e)=>{
     e.preventDefault(); if (!enabled()) return;
     const target = mode === 'carriers' ? '' : $('target').value.trim();
     if (mode !== 'carriers' && !target) { $('target').focus(); return; }
     const node = $('nodes').value, key = mode;
-    resetResults(); $('output').replaceChildren(runningState()); status('正在从所选节点测量，请稍候…');
+    resetResults(); $('output').replaceChildren(runningState()); status('测量中', false, true);
+    setReportHead('诊断报告 · ' + views[key][1], '正在从所选节点测量');
     const job = {controller:new AbortController(),timer:null};
     job.timer = setTimeout(()=> { if (active === job) { stopRun(); status('等待诊断结果超时。节点上的任务可能仍在结束，请稍后重试。',true); } },180000);
     active = job; refreshButtons();
