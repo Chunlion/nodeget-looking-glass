@@ -4,11 +4,18 @@ import {Limits,SecurityError} from './security';
 import {TargetError,isPublicIP,normalizeHost} from './validators';
 
 type Addresses={ipv4:string|null,ipv6:string|null};
-export type PeerResult=Addresses & {source:'override'|'ip'};
+export type PeerResult=Addresses & {source:'custom'|'override'|'ip'};
 const uuid=(value:unknown):value is string=>typeof value==='string'&&value.length===36&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(value);
 const record=(o:unknown):o is Record<string,unknown>=>!!o&&typeof o==='object'&&!Array.isArray(o);
 function publicLiteral(v:unknown,ipv6:boolean):string|null{
   return typeof v==='string'&&v.includes(':')===ipv6&&isPublicIP(v)?normalizeHost(v):null;
+}
+/** Shared strict literal policy for administrator and per-browser overrides. */
+function explicitAddresses(p:unknown):Addresses|null{
+  if(!record(p)||Object.keys(p).some(k=>k!=='ipv4'&&k!=='ipv6'))return null;
+  const ipv4=publicLiteral(p.ipv4,false),ipv6=publicLiteral(p.ipv6,true);
+  if(('ipv4'in p&&!ipv4)||('ipv6'in p&&!ipv6)||(!ipv4&&!ipv6))return null;
+  return {ipv4,ipv6};
 }
 function overrides(raw:unknown):Map<string,Addresses>{
   const map=new Map<string,Addresses>();
@@ -18,10 +25,10 @@ function overrides(raw:unknown):Map<string,Addresses>{
     const value:unknown=JSON.parse(raw);
     if(!record(value)||Object.keys(value).length>1024)throw 0;
     for(const [id,p] of Object.entries(value)){
-      if(!uuid(id)||map.has(id.toLowerCase())||!record(p)||Object.keys(p).some(k=>k!=='ipv4'&&k!=='ipv6'))throw 0;
-      const ipv4=publicLiteral(p.ipv4,false),ipv6=publicLiteral(p.ipv6,true);
-      if(('ipv4'in p&&!ipv4)||('ipv6'in p&&!ipv6)||(!ipv4&&!ipv6))throw 0;
-      map.set(id.toLowerCase(),{ipv4,ipv6});
+      if(!uuid(id)||map.has(id.toLowerCase()))throw 0;
+      const parsed=explicitAddresses(p);
+      if(!parsed)throw 0;
+      map.set(id.toLowerCase(),parsed);
     }
     return map;
   }catch{throw new SecurityError(503,'PEER_TARGETS 配置无效：目标必须是对应地址族的公网 IP。');}
@@ -45,7 +52,10 @@ function reservePeer(id:string,limits:Limits):()=>void{
 /** Protected HTTP entry only. Peer IP lookup never initiates a diagnostic. */
 export async function resolvePeer(input:unknown,env:Env,client:Pick<NodeGet,'listNodes'|'lookupAgentIP'>,limits:Limits):Promise<PeerResult>{
   if(typeof env.ACCESS_PASSCODE!=='string'||!env.ACCESS_PASSCODE)throw new SecurityError(403,'公开模式不提供探针互测地址。');
-  if(!record(input)||Object.keys(input).length!==2||!uuid(input.node)||!uuid(input.peer))throw new TargetError('请指定两个有效的探针 UUID。');
+  if(!record(input)||Object.keys(input).some(k=>k!=='node'&&k!=='peer'&&k!=='override')||
+    !uuid(input.node)||!uuid(input.peer))throw new TargetError('请指定两个有效的探针 UUID。');
+  const custom=Object.hasOwn(input,'override')?explicitAddresses(input.override):null;
+  if(Object.hasOwn(input,'override')&&!custom)throw new TargetError('自定义入站地址必须是对应地址族的公网 IP，至少填写一个地址。');
   const source=input.node.toLowerCase(),target=input.peer.toLowerCase();
   if(source===target)throw new TargetError('请选取另一台探针作为目标。');
 
@@ -53,6 +63,10 @@ export async function resolvePeer(input:unknown,env:Env,client:Pick<NodeGet,'lis
   // current scoped directory excludes hidden and stale agents, for BOTH ends.
   const allowed=new Set((await client.listNodes()).map(n=>n.id));
   if(!allowed.has(source)||!allowed.has(target))throw new SecurityError(404,'探针不在线或不在此 Worker 的可见范围。');
+  // The protected panel already allows a user-supplied public diagnostic
+  // destination. Validate custom addresses for this request only; never save
+  // them in NodeGet or supplement missing families with discovered addresses.
+  if(custom)return {...custom,source:'custom'};
   const configured=overrides(env.PEER_TARGETS).get(target);
   if(configured)return {...configured,source:'override'};
   const release=reservePeer(target,limits);

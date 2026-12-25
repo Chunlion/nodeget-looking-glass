@@ -147,3 +147,71 @@ test('actual HTTP peer route only protected and no GET, onCall or credential/raw
   assert.equal((await worker.onCall({action:'peer',input:peerInput},{...env,ACCESS_PASSCODE:undefined},{}) as {status:number}).status,400);
   assert.equal(calls.length,before);
 });
+
+test('custom per-browser inbound overrides take priority; only supplied family returned, never submit native task or mutate admin defaults',async()=>{
+  let sends=0;
+  const backend=port([A,B],()=>{sends++;return publicPair;});
+  const scope={...env,PEER_TARGETS:JSON.stringify({[B]:{ipv4:'8.8.4.4',ipv6:'2606:4700::1111'}})};
+  const original=scope.PEER_TARGETS;
+  const result=await resolvePeer({...peerInput,override:{ipv4:'9.9.9.9'}},scope,backend,new Limits());
+  assert.deepEqual(result,{ipv4:'9.9.9.9',ipv6:null,source:'custom'});
+  const both=await resolvePeer({...peerInput,override:{ipv4:'9.9.9.9',ipv6:'2606:4700:0000:0000:0000:0000:0000:1111'}},scope,backend,new Limits());
+  assert.deepEqual(both,{ipv4:'9.9.9.9',ipv6:'2606:4700::1111',source:'custom'});
+  assert.equal(scope.PEER_TARGETS,original);
+  assert.deepEqual(await resolvePeer(peerInput,scope,backend,new Limits()),{ipv4:'8.8.4.4',ipv6:'2606:4700::1111',source:'override'});
+  assert.equal(sends,0);
+  assert.deepEqual(await resolvePeer({...peerInput,override:{ipv6:'2606:4700::1111'}},env,backend,new Limits()),{ipv4:null,ipv6:'2606:4700::1111',source:'custom'});
+  assert.equal((await resolvePeer(peerInput,env,backend,new Limits())).source,'ip');assert.equal(sends,1);
+});
+
+test('malformed explicit custom overrides never resolve directory or fall back to admin/native tasks',async()=>{
+  const backend={listNodes:async()=>assert.fail('malformed input should fail before directory lookup'),
+    lookupAgentIP:async()=>assert.fail('must not dispatch')};
+  const scope={...env,PEER_TARGETS:JSON.stringify({[B]:{ipv4:'8.8.4.4'}})};
+  const invalid=[
+    null,undefined,'1.1.1.1',1,[],{}, {ipv4:null}, {ipv6:''}, {ipv4:123},
+    {ipv4:'1.1.1.1',extra:'ignored'}, {ipv4:'1.1.1.1',ipv6:null},
+    {ipv4:'10.0.0.1'}, {ipv4:'127.0.0.1'}, {ipv4:'169.254.169.254'},
+    {ipv4:'192.0.2.1'}, {ipv4:'8.8.8.8:443'}, {ipv4:'8.8.8.8/32'},
+    {ipv4:'example.org'}, {ipv4:'http://8.8.8.8'}, {ipv4:'008.008.008.008'},
+    {ipv4:'8.8.8.8;command'}, {ipv4:'2606:4700::1111'}, {ipv6:'8.8.8.8'},
+    {ipv6:'[2606:4700::1111]'}, {ipv6:'fe80::1%eth0'}, {ipv6:'2001:db8::1'},
+    {ipv6:'::ffff:8.8.8.8'}, {ipv4:'9.9.9.9',ipv6:'::1'}
+  ];
+  for(const override of invalid){
+    await assert.rejects(resolvePeer({...peerInput,override},scope,backend,new Limits()),{status:400});
+  }
+});
+
+test('custom override requires current visible authorized distinct peers, protected mode and HTTP auth; never exposes or writes state',async t=>{
+  const calls:string[]=[];
+  Object.defineProperty(globalThis,'nodeget',{configurable:true,value:(m:string,p:Record<string,unknown>)=>{
+    calls.push(m);assert.equal(p.token,token);
+    if(m==='agent_dynamic_data_multi_last_query')return reply([A,B].map(uuid=>({uuid,timestamp:Date.now()})));
+    if(m==='kv_get_multi_value')return reply([A,B].flatMap(namespace=>[{namespace,key:'metadata_name',value:'fixture'},{namespace,key:'metadata_hidden',value:namespace===B&&hidden}]));
+    throw Error('native task or any mutation forbidden: '+m);
+  }});
+  t.after(()=>Reflect.deleteProperty(globalThis,'nodeget'));
+  let hidden=false;
+  const data={...peerInput,override:{ipv4:'9.9.9.9'}};
+  const scope={...env,PEER_TARGETS:JSON.stringify({[B]:{ipv4:'8.8.4.4'}})};
+  const route=(settings:Env,auth:boolean,value:unknown)=>worker.onRoute(new Request('https://lg.invalid/nodeget/worker-route/lg/?api=peer',{
+    method:'POST',headers:{'NG-Connecting-IP':'203.0.113.93','content-type':'application/json',...(auth?{'X-LG-Passcode':env.ACCESS_PASSCODE!}:{})},body:JSON.stringify(value)
+  }),settings,{workerName:'lg-fixture'});
+  assert.equal((await route({...scope,ACCESS_PASSCODE:undefined},false,data)).status,403);
+  assert.equal((await route(scope,false,data)).status,401);
+  assert.equal((await route(scope,true,{...data,peer:A})).status,400);
+  assert.equal((await route(scope,true,{...data,override:{ipv4:'192.168.10.55'}})).status,400);
+  assert.deepEqual(calls,[]);
+  hidden=true;
+  const denied=await route(scope,true,data);assert.equal(denied.status,404);
+  assert.ok(!(await denied.text()).includes('9.9.9.9'));
+  hidden=false;
+  assert.equal((await route(scope,true,{...data,node:C})).status,404);
+  const r=await route(scope,true,data);assert.equal(r.status,200);
+  assert.deepEqual(await r.json(),{ipv4:'9.9.9.9',ipv6:null,source:'custom'});
+  assert.deepEqual(calls,['agent_dynamic_data_multi_last_query','kv_get_multi_value','agent_dynamic_data_multi_last_query','kv_get_multi_value','agent_dynamic_data_multi_last_query','kv_get_multi_value']);
+  const before=calls.length;
+  assert.equal((await worker.onCall({action:'peer',input:data},scope,{}) as {status:number}).status,403);
+  assert.equal(calls.length,before);
+});

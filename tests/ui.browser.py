@@ -1,6 +1,7 @@
 """After npm run build, optional actual-browser smoke: python -m pip install playwright; playwright install chromium; python tests/ui.browser.py.
 No Agent, Token, or external network needed. All HTTP is fulfilled by fixtures.
 """
+import ipaddress
 import json
 import subprocess
 import os
@@ -222,8 +223,9 @@ def saved_sessions(page):
 
 class AuthFixture:
     """The real Worker serves the page; this finite fake service controls auth and delayed API responses."""
-    def __init__(self, context, *, protected=True, signed=True):
+    def __init__(self, context, *, protected=True, signed=True, paths=(PATH, LEGACY)):
         self.protected = protected
+        self.paths = paths
         self.signed = signed
         self.passphrase = PASSPHRASE
         self.sessions = {}
@@ -252,7 +254,7 @@ class AuthFixture:
         uri = urlsplit(route.request.url)
         if uri.hostname in ("fonts.googleapis.com", "fonts.gstatic.com"):
             return route.fulfill(content_type="text/css", body="")
-        assert uri.hostname == "panel.test" and uri.path in (PATH, LEGACY), route.request.url
+        assert uri.hostname == "panel.test" and uri.path in self.paths, route.request.url
         api = parse_qs(uri.query).get("api", [""])[0]
         if not api:
             return route.fulfill(headers=DEFAULT_HEADERS, body=BOARD_HTML if uri.path == LEGACY else DEFAULT_HTML)
@@ -538,11 +540,11 @@ PEER_ADDRESSES = {
 
 
 class PeerFixture(AuthFixture):
-    def __init__(self, context, *, protected=True, nodes=PEER_NODES):
+    def __init__(self, context, *, protected=True, nodes=PEER_NODES, paths=(PATH, LEGACY)):
         self.lookups, self.runs = [], []
         self.nodes = nodes
         self.peer_errors = {}
-        super().__init__(context, protected=protected)
+        super().__init__(context, protected=protected, paths=paths)
 
     def serve(self, route):
         rq = route.request
@@ -550,7 +552,7 @@ class PeerFixture(AuthFixture):
         if endpoint == "peer":
             assert self.protected and rq.method == "POST"
             body = rq.post_data_json
-            assert set(body) == {"node", "peer"}
+            assert set(body) in ({"node", "peer"}, {"node", "peer", "override"})
             assert body["node"] in PEER_ADDRESSES and body["peer"] in PEER_ADDRESSES
             assert body["node"] != body["peer"], "Self target must never be dispatched"
             self.lookups.append(body)
@@ -567,7 +569,22 @@ class PeerFixture(AuthFixture):
         if api == "bootstrap":
             rq.frame.evaluate("window.__lgValidated = true")
             return route.fulfill(json={**BOOT, "nodes": self.nodes, "publicMode": not self.protected})
-        peer = rq.post_data_json["peer"]
+        payload = rq.post_data_json
+        peer = payload["peer"]
+        if "override" in payload:
+            # Browser tests mock only the wire result. Backend's real public-IP
+            # validation and no-agent-task contract are also covered by TS tests.
+            override = payload["override"]
+            address = {"ipv4": None, "ipv6": None}
+            try:
+                assert isinstance(override, dict) and override and set(override) <= set(address)
+                for key, raw in override.items():
+                    ip = ipaddress.ip_address(raw)
+                    assert ip.is_global and ip.version == int(key[-1])
+                    address[key] = ip.compressed
+            except (AssertionError, ValueError, TypeError):
+                return route.fulfill(status=400, json={"error":"自定义入站地址必须是对应地址族的公网 IP。"})
+            return route.fulfill(json={**address, "source":"custom"})
         if peer in self.peer_errors:
             status, text = self.peer_errors[peer]
             return route.fulfill(status=status, json={"error": text})
@@ -770,6 +787,288 @@ def one_peer_only(browser):
     assert fixture.lookups == [] and fixture.runs == []
     context.close()
 
+OTHER = "/nodeget/worker-route/another-lg/"
+INBOUND_KEY = "nodeget-lg:peer-inbound:"
+CUSTOM_B = {"ipv4": "1.1.1.1", "ipv6": "2606:4700:4700::1111"}
+CUSTOM_A = {"ipv6": "2001:4860:4860::8888"}
+
+
+def inbound_preferences(page):
+    return dict(page.evaluate("""() => Object.entries(localStorage)
+      .filter(([key]) => key.startsWith('nodeget-lg:peer-inbound:'))
+      .map(([key, value]) => [key, JSON.parse(value)])"""))
+
+
+def record_for(peer, path="/nodeget/worker-route/looking-glass"):
+    return INBOUND_KEY + path + ":" + peer
+
+
+def open_inbound_editor(page):
+    page.locator("#peerSettings").click()
+    page.locator("#peerEditor").wait_for(state="visible")
+
+
+def fill_inbound_editor(page, ipv4="", ipv6=""):
+    page.locator("#peerIn4").fill(ipv4)
+    page.locator("#peerIn6").fill(ipv6)
+
+
+def save_inbound(page, ipv4="", ipv6=""):
+    open_inbound_editor(page)
+    fill_inbound_editor(page, ipv4, ipv6)
+    page.locator("#peerSave").click()
+    page.locator("#peerEditor").wait_for(state="hidden")
+
+
+def count_auto(fixture):
+    return sum("override" not in p for p in fixture.lookups)
+
+
+def assert_no_custom_on_screen(page):
+    assert not page.locator("#peerEditor").is_visible()
+    body = page.locator("body").inner_text()
+    assert all(value not in body for value in [*CUSTOM_B.values(), *CUSTOM_A.values()])
+    assert page.locator("#peerIn4").input_value() == ""
+    assert page.locator("#peerIn6").input_value() == ""
+
+
+def inbound_settings(browser):
+    context = browser.new_context(viewport={"width": 320, "height": 780})
+    context.add_init_script("""(() => {
+      window.__lgInboundReads = [];
+      const get = Storage.prototype.getItem;
+      Storage.prototype.getItem = function(key) {
+        if (String(key).startsWith('nodeget-lg:peer-inbound:'))
+          window.__lgInboundReads.push({key,validated:window.__lgValidated===true});
+        return get.call(this,key);
+      };
+    })()""")
+    fixture = PeerFixture(context, paths=(PATH, LEGACY, OTHER))
+    page = context.new_page()
+    page.goto(ORG+PATH)
+    page.locator("#access").wait_for(state="visible")
+    assert_gate(page)
+    assert_no_custom_on_screen(page)
+    assert not page.evaluate("window.__lgInboundReads")
+    enter_passcode(page, remember=False)
+    assert_open(page)
+    page.locator("#nodes").select_option(PEER_A)
+    page.locator("#peerNode").select_option(PEER_B)
+    peer_target_is(page, "192.0.2.20")
+    assert count_auto(fixture) == 1 and not fixture.runs
+
+    # Saving addresses requires only the exact custom validation request, not
+    # another automatic IP task. The canonical server response is what persists.
+    initial_calls = len(fixture.lookups)
+    save_inbound(page, CUSTOM_B["ipv4"], "2606:4700:4700:0:0:0:0:1111")
+    peer_target_is(page, CUSTOM_B["ipv4"])
+    assert len(fixture.lookups) == initial_calls + 1 and count_auto(fixture) == 1
+    assert fixture.lookups[-1]["peer"] == PEER_B and "override" in fixture.lookups[-1]
+    assert inbound_preferences(page)[record_for(PEER_B)] == CUSTOM_B
+    assert "自定义入站" in page.locator("#peerHint").inner_text()
+    assert "自定义入站" in page.locator("#peerNode option:checked").inner_text()
+    assert page.locator("body").evaluate("() => document.documentElement.scrollWidth <= innerWidth")
+    assert not fixture.runs
+
+    # Both address families and manually changed TCP ports survive appropriate
+    # target formatting. Swap to a v4-only node clearly marks the v6 fallback.
+    page.locator("#peerIpv6").click()
+    peer_target_is(page, CUSTOM_B["ipv6"])
+    page.locator("#tab-tcp").click()
+    peer_target_is(page, "[2606:4700:4700::1111]:443")
+    page.locator("#target").fill("[2606:4700:4700::1111]:8443")
+    page.locator("#peerSwap").click()
+    peer_target_is(page, "192.0.2.10:8443")
+    assert page.locator("#nodes").input_value() == PEER_B and page.locator("#peerNode").input_value() == PEER_A
+    fallback_text = page.locator("#peerStatus").inner_text() + page.locator("#peerHint").inner_text()
+    assert "IPv6" in fallback_text and "不可用" in fallback_text, fallback_text
+    assert not page.locator("#peerIpv6").is_visible()
+    assert fixture.lookups[-1] == {"node": PEER_B, "peer": PEER_A}
+
+    # Save only v6 for A. Native v4 must not be silently merged into a custom
+    # address, and switching back to dual-stack B keeps the chosen v6.
+    automatic = count_auto(fixture)
+    save_inbound(page, ipv6=CUSTOM_A["ipv6"])
+    peer_target_is(page, "[2001:4860:4860::8888]:8443")
+    assert not page.locator("#peerIpv4").is_visible()
+    assert count_auto(fixture) == automatic
+    assert inbound_preferences(page)[record_for(PEER_A)] == CUSTOM_A
+    page.locator("#peerSwap").click()
+    peer_target_is(page, "[2606:4700:4700::1111]:8443")
+    assert fixture.lookups[-1] == {"node": PEER_A, "peer": PEER_B, "override": CUSTOM_B}
+    assert count_auto(fixture) == automatic and not fixture.runs
+
+    # An explicit start is still the only diagnostic dispatch.
+    page.locator("#run").click()
+    page.locator("#copybar").wait_for(state="visible")
+    assert fixture.runs == [{"node":PEER_A,"mode":"tcp","target":"[2606:4700:4700::1111]:8443"}]
+
+    # Rejected edited address must not overwrite the previously valid saved copy.
+    open_inbound_editor(page)
+    assert page.locator("#peerIn4").input_value() == CUSTOM_B["ipv4"]
+    fill_inbound_editor(page, "10.0.0.1", CUSTOM_B["ipv6"])
+    page.locator("#peerSave").click()
+    from playwright.sync_api import expect
+    expect(page.locator("#peerEditStatus")).to_contain_text("公网", timeout=5000)
+    assert page.locator("#peerEditor").is_visible()
+    assert inbound_preferences(page)[record_for(PEER_B)] == CUSTOM_B
+    assert count_auto(fixture) == automatic and len(fixture.runs) == 1
+    page.locator("#peerCancel").click()
+    page.locator("#peerEditor").wait_for(state="hidden")
+
+    # A previous save completing after target selection has changed must not
+    # alter the new target or persisted record.
+    open_inbound_editor(page)
+    fill_inbound_editor(page, "8.8.8.8", CUSTOM_B["ipv6"])
+    fixture.held.add("peer")
+    page.locator("#peerSave").click()
+    fixture.wait_lookup(page, PEER_B)
+    page.locator("#peerNode").select_option(PEER_C)
+    fixture.wait_lookup(page, PEER_C)
+    fixture.resolve_lookup(PEER_C)
+    fixture.resolve_lookup(PEER_B)
+    page.wait_for_timeout(100)
+    assert page.locator("#peerNode").input_value() == PEER_C
+    assert "2001:db8::30" in page.locator("#target").input_value()
+    assert inbound_preferences(page)[record_for(PEER_B)] == CUSTOM_B
+    fixture.held.clear()
+
+    # Even though preferences remain on this browser, locked/other route pages
+    # must neither display nor query them before a verified login.
+    page.reload()
+    page.locator("#access").wait_for(state="visible")
+    assert_gate(page)
+    assert_no_custom_on_screen(page)
+    assert not page.evaluate("window.__lgInboundReads")
+    count = len(fixture.lookups)
+    enter_passcode(page, remember=False)
+    assert_open(page)
+    assert len(fixture.lookups) == count
+    page.locator("#nodes").select_option(PEER_A)
+    page.locator("#peerNode").select_option(PEER_B)
+    peer_target_is(page, CUSTOM_B["ipv4"])
+    assert fixture.lookups[-1]["override"] == CUSTOM_B
+    assert all(entry["validated"] for entry in page.evaluate("window.__lgInboundReads"))
+
+    another = context.new_page()
+    another.goto(ORG+OTHER)
+    enter_passcode(another, remember=False)
+    assert_open(another)
+    another.locator("#nodes").select_option(PEER_A)
+    another.locator("#peerNode").select_option(PEER_B)
+    peer_target_is(another, "192.0.2.20")
+    assert fixture.lookups[-1] == {"node":PEER_A,"peer":PEER_B}
+    # Keep one other route preference to prove the bulk clear is scoped.
+    save_inbound(another, "8.8.8.8")
+    peer_target_is(another,"8.8.8.8")
+    other_key = record_for(PEER_B, OTHER.rstrip("/"))
+    assert inbound_preferences(another)[other_key] == {"ipv4":"8.8.8.8"}
+    another.close()
+
+    page.locator("#logout").click()
+    page.locator("#access").wait_for(state="visible")
+    assert_gate(page)
+    assert_no_custom_on_screen(page)
+    assert inbound_preferences(page)[record_for(PEER_B)] == CUSTOM_B
+    count = len(fixture.lookups)
+    fixture.protected = False
+    page.reload()
+    assert_open(page)
+    assert not page.locator("#peerPanel").is_visible()
+    assert_no_custom_on_screen(page)
+    assert not page.evaluate("window.__lgInboundReads")
+    assert len(fixture.lookups) == count
+
+    fixture.protected = True
+    page.reload()
+    enter_passcode(page, remember=False)
+    assert_open(page)
+    page.locator("#nodes").select_option(PEER_A)
+    page.locator("#peerNode").select_option(PEER_B)
+    peer_target_is(page,CUSTOM_B["ipv4"])
+    open_inbound_editor(page)
+    count = len(fixture.lookups)
+    page.locator("#peerRestore").click()
+    page.locator("#peerEditor").wait_for(state="hidden")
+    assert record_for(PEER_B) not in inbound_preferences(page)
+    assert inbound_preferences(page)[record_for(PEER_A)] == CUSTOM_A
+    assert page.locator("#peerNode").input_value() == PEER_B
+    assert page.locator("#target").input_value() == ""
+    assert len(fixture.lookups) == count, "Clearing custom settings must not silently query an agent"
+    page.locator("#peerLookup").click()
+    peer_target_is(page,"192.0.2.20")
+    assert fixture.lookups[-1] == {"node":PEER_A,"peer":PEER_B}
+    assert "自定义入站" not in page.locator("#peerNode option:checked").inner_text()
+    assert len(fixture.runs) == 1
+
+    # "Clear all" is an explicit confirmation, includes offline peers of this
+    # Worker only, and neither queries a node nor touches unrelated settings.
+    offline_key = record_for("10000000-0000-4000-8000-000000000099")
+    page.evaluate("([key,value]) => {localStorage.setItem(key,JSON.stringify(value));localStorage.setItem('fixture:keep','yes')}",
+                  [offline_key, {"ipv4":"9.9.9.9"}])
+    saved = inbound_preferences(page)
+    open_inbound_editor(page)
+    page.locator("#peerClearAll").click()
+    page.locator("#peerClearConfirm").wait_for(state="visible")
+    page.locator("#peerAbortClear").click()
+    assert inbound_preferences(page) == saved
+    page.locator("#peerClearAll").click()
+    count = len(fixture.lookups)
+    page.locator("#peerConfirmClear").click()
+    page.locator("#peerEditor").wait_for(state="hidden")
+    assert inbound_preferences(page) == {other_key:{"ipv4":"8.8.8.8"}}
+    assert page.evaluate("localStorage.getItem('fixture:keep')") == "yes"
+    assert page.locator("#target").input_value() == "" and len(fixture.lookups) == count
+    assert len(fixture.runs) == 1
+    context.close()
+
+
+def inbound_volatile(browser, *, storage_denied=False, http=False):
+    context = browser.new_context()
+    if storage_denied:
+        context.add_init_script("""Object.defineProperty(window,'localStorage',{configurable:true,
+          get(){throw new DOMException('Storage blocked in fixture','SecurityError')}});""")
+    fixture = PeerFixture(context)
+    page = context.new_page()
+    origin = ORG.replace("https:", "http:") if http else ORG
+    page.goto(origin+PATH)
+    page.locator("#access").wait_for(state="visible")
+    if http:
+        page.locator("#pass").fill(PASSPHRASE)
+        page.get_by_role("button", name="解锁面板").click()
+    else:
+        enter_passcode(page, remember=False)
+    assert_open(page)
+    page.locator("#nodes").select_option(PEER_A)
+    page.locator("#peerNode").select_option(PEER_B)
+    peer_target_is(page,"192.0.2.20")
+    save_inbound(page,CUSTOM_B["ipv4"],CUSTOM_B["ipv6"])
+    peer_target_is(page,CUSTOM_B["ipv4"])
+    page.locator("#peerNode").select_option(PEER_C)
+    peer_target_is(page,"2001:db8::30")
+    page.locator("#peerNode").select_option(PEER_B)
+    peer_target_is(page,CUSTOM_B["ipv4"])
+    assert fixture.lookups[-1]["override"] == CUSTOM_B
+    if not storage_denied:
+        assert inbound_preferences(page) == {}
+    page.reload()
+    page.locator("#access").wait_for(state="visible")
+    assert_gate(page)
+    assert_no_custom_on_screen(page)
+    if http:
+        page.locator("#pass").fill(PASSPHRASE)
+        page.get_by_role("button", name="解锁面板").click()
+    else:
+        enter_passcode(page, remember=False)
+    assert_open(page)
+    page.locator("#nodes").select_option(PEER_A)
+    page.locator("#peerNode").select_option(PEER_B)
+    peer_target_is(page,"192.0.2.20")
+    assert fixture.lookups[-1] == {"node":PEER_A,"peer":PEER_B}
+    assert not fixture.runs
+    context.close()
+
+
 
 if __name__ == "__main__":
     with sync_playwright() as pw:
@@ -830,4 +1129,9 @@ if __name__ == "__main__":
         peer_diagnostics(browser)
         one_peer_only(browser)
         print("PASS: authorized peer chooser, dual-stack formatting, explicit run, manual fallback and stale lookups")
+        inbound_settings(browser)
+        print("PASS: inbound custom IP editing, canonical per-node preferences, swaps, locked/route isolation, clear and stale saves")
+        inbound_volatile(browser, storage_denied=True)
+        inbound_volatile(browser, http=True)
+        print("PASS: custom inbound preferences remain memory-only if storage is denied or HTTP is used")
         browser.close()

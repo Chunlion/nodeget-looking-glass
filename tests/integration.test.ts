@@ -541,3 +541,119 @@ test('peer IP task in flight or uncertain after timeout keeps a destination-spec
   assert.equal((await load('192.0.2.67')).status,200);
   assert.equal(m.ipCalls().length,3);
 });
+
+const inboundV4='9.9.9.9';
+const inboundV6='2001:4860:4860::8888';
+test('custom inbound address overrides server mapping without requiring native ip permissions or persisting on server',async(t)=>{
+  const app=await freshPeerApp();
+  const m=mockPeerRPC(()=>{throw Error('custom or configured addresses must never dispatch an ip task')});
+  t.after(()=>Reflect.deleteProperty(globalThis,'nodeget'));
+  t.mock.method(globalThis,'fetch',()=>{throw Error('external network forbidden')});
+  const scope={...peerScope,PEER_TARGETS:mapFor(peerB,{ipv4:peerV4,ipv6:peerV6})};
+  const s=await remember(app,'192.0.2.71',scope);
+  const headers=authHeader(s.sessionToken);
+  const load=(override?:unknown)=>peerCall(app,scope,headers,
+    override===undefined?{node:peerA,peer:peerB}:{node:peerA,peer:peerB,override});
+  for(const [override,expected] of [
+    [{ipv4:inboundV4},{ipv4:inboundV4,ipv6:null,source:'custom'}],
+    [{ipv6:'2001:4860:4860:0000:0000:0000:0000:8888'},{ipv4:null,ipv6:inboundV6,source:'custom'}],
+    [{ipv4:inboundV4,ipv6:inboundV6},{ipv4:inboundV4,ipv6:inboundV6,source:'custom'}],
+    [undefined,{ipv4:peerV4,ipv6:peerV6,source:'override'}]
+  ] as const){
+    const r=await load(override);
+    const raw=await r.text();secretFree(raw);
+    assert.equal(r.status,200,raw);assert.deepEqual(JSON.parse(raw),expected);
+    assert.equal(forwarded(r).get('cache-control'),'no-store');
+    assert.ok(!raw.includes(s.sessionToken)&&!raw.includes(taskSecret));
+  }
+  assert.equal(m.ipCalls().length,0);
+  assert.ok(m.calls.some(x=>x.method==='agent_dynamic_data_multi_last_query'));
+  assert.ok(m.calls.every(x=>['agent_dynamic_data_multi_last_query','kv_get_multi_value'].includes(x.method)),
+    'custom address selection may read the directory but must not write metadata or dispatch any task');
+  const bootstrap=await app.onRoute(authReq('bootstrap','192.0.2.71',headers),scope,ctx);
+  const raw=await bootstrap.text();secretFree(raw);
+  assert.equal(bootstrap.status,200);
+  assert.ok(!raw.includes(inboundV4)&&!raw.includes(inboundV6)&&!raw.includes(peerV4),
+    'neither custom nor configured IPs belong in a bootstrap-wide listing');
+});
+
+test('custom inbound override rejects malformed, private, reserved and wrong-family addresses, never falling back silently',async(t)=>{
+  const scope={...peerScope,PEER_TARGETS:mapFor(peerB,{ipv4:peerV4,ipv6:peerV6})};
+  const m=mockPeerRPC(()=>{throw Error('invalid override must not fall through to native IP lookup')});
+  t.after(()=>Reflect.deleteProperty(globalThis,'nodeget'));
+  const app=await freshPeerApp(), headers={'X-LG-Passcode':env.ACCESS_PASSCODE};
+  const invalid=[
+    null,[],{},'',{ipv4:null},{ipv4:''},{ipv4:27},{ipv4:'localhost'},
+    {ipv4:'https://9.9.9.9'},{ipv4:'9.9.9.9:443'},{ipv4:'9.9.9.9;id'},
+    {ipv4:'169.254.169.254'},{ipv4:'127.0.0.1'},{ipv4:'192.168.10.1'},
+    {ipv4:'100.64.0.1'},{ipv4:'192.0.2.2'},{ipv6:'::1'},{ipv6:'fc00::1'},{ipv6:'fe80::1'},
+    {ipv6:'::ffff:9.9.9.9'},{ipv4:inboundV6},{ipv6:inboundV4},
+    {ipv4:inboundV4,ipv6:'::1'},{ipv4:inboundV4,port:443},
+    JSON.parse('{"ipv4":"9.9.9.9","__proto__":{}}')
+  ];
+  for(const [i,override] of invalid.entries()){
+    const r=await peerCall(app,scope,headers,{node:peerA,peer:peerB,override},'192.0.2.'+(80+i));
+    const raw=await r.text();secretFree(raw);
+    assert.equal(r.status,400,JSON.stringify(override)+' '+raw);
+    assert.ok(!raw.includes(peerV4)&&!raw.includes(peerV6));
+    assert.equal(m.ipCalls().length,0);
+  }
+  assert.equal(m.calls.length,0,'malformed user input must be rejected before the NodeGet directory is read');
+});
+
+test('custom inbound never bypasses current node eligibility or protected mode',async(t)=>{
+  const app=await freshPeerApp(), m=mockPeerRPC();
+  t.after(()=>Reflect.deleteProperty(globalThis,'nodeget'));
+  const custom={ipv4:inboundV4};
+  const pub={NODEGET_TOKEN:env.NODEGET_TOKEN,NODEGET_AGENT_UUIDS:peerScope.NODEGET_AGENT_UUIDS};
+  const invalidAuth=await peerCall(app,peerScope,authHeader('invalid-session-fixture'),{node:peerA,peer:peerB,override:custom});
+  assert.equal(invalidAuth.status,401);
+  const publicMode=await peerCall(app,pub,{}, {node:peerA,peer:peerB,override:custom});
+  assert.equal(publicMode.status,403);
+  const noAuth=await peerCall(app,peerScope,{}, {node:peerA,peer:peerB,override:custom});
+  assert.equal(noAuth.status,401);
+  assert.equal(m.calls.length,0);
+  const s=await remember(app,'192.0.2.72',peerScope);
+  for(const [source,dest,status] of [
+    [peerA,peerA,400],
+    [peerA,peerHidden,404],[peerHidden,peerB,404],
+    [peerA,peerOffline,404],[peerOffline,peerB,404],
+    [peerA,peerUnknown,404],[peerUnknown,peerB,404]
+  ] as const){
+    const r=await peerCall(app,peerScope,authHeader(s.sessionToken),{node:source,peer:dest,override:custom});
+    const raw=await r.text();secretFree(raw);
+    assert.equal(r.status,status,`${source} -> ${dest}`);
+    assert.ok(!raw.includes(inboundV4));
+  }
+  assert.equal(m.ipCalls().length,0);
+  assert.ok(m.calls.every(x=>['agent_dynamic_data_multi_last_query','kv_get_multi_value'].includes(x.method)));
+});
+
+test('custom inbound still works after native lookup denial or timeout; clearing uses normal discovery and never duplicates an uncertain task',async(t)=>{
+  t.after(()=>Reflect.deleteProperty(globalThis,'nodeget'));
+  const headers={'X-LG-Passcode':env.ACCESS_PASSCODE};
+  const cases:[()=>unknown,number,number][]=[
+    [()=>({error:{code:102,message:'Permission Denied: Missing Task Create or Read (ip) permission for this Agent'}}),503,200],
+    [()=>({error:{code:999,message:'Task 41 timed out after 8000ms'}}),504,429]
+  ];
+  for(const [first,firstStatus,clearStatus] of cases){
+    const app=await freshPeerApp();
+    let hits=0;
+    const m=mockPeerRPC(()=>++hits===1?first():ipResult([peerV4,peerV6]));
+    const normal={node:peerA,peer:peerB};
+    const load=(payload:unknown)=>peerCall(app,peerScope,headers,payload);
+    const denied=await load(normal);
+    assert.equal(denied.status,firstStatus);secretFree(await denied.text());
+    assert.equal(m.ipCalls().length,1);
+    const custom=await load({...normal,override:{ipv4:inboundV4}});
+    const customRaw=await custom.text();secretFree(customRaw);
+    assert.equal(custom.status,200,customRaw);
+    assert.deepEqual(JSON.parse(customRaw),{ipv4:inboundV4,ipv6:null,source:'custom'});
+    assert.equal(m.ipCalls().length,1,'manual inbound address must work even without ip permission or a free task lease');
+    const cleared=await load(normal);
+    const clearedRaw=await cleared.text();secretFree(clearedRaw);
+    assert.equal(cleared.status,clearStatus,clearedRaw);
+    if(clearStatus===200)assert.deepEqual(JSON.parse(clearedRaw),{ipv4:peerV4,ipv6:peerV6,source:'ip'});
+    assert.equal(m.ipCalls().length,clearStatus===200?2:1);
+  }
+});
