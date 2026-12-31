@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#0a0d12">
   <!--LG_CSP-->
   <meta name="referrer" content="no-referrer">
   <title>Looking Glass · NodeGet</title>
@@ -17,7 +18,7 @@
   <header class="mast"><div class="shell mastrow">
     <div class="brand">
       <svg class="logo" viewBox="0 0 32 32" width="22" height="22" aria-hidden="true"><rect x="1.5" y="1.5" width="29" height="29" rx="7"/><path d="M7 17.5h4.2l2.6-6.4 3.6 12.2 2.8-7.4H25"/></svg>
-      <div class="brand-text"><span class="brand-kicker">NodeGet</span><b>Looking Glass</b></div>
+      <div class="brand-text"><span class="brand-kicker">NODEGET · NETWORK OBSERVABILITY</span><b>Looking Glass</b></div>
     </div>
     <div class="mast-tools">
       <span id="scope" class="scope" hidden></span>
@@ -55,20 +56,23 @@
     <p id="rememberNotice" class="callout" role="status" hidden></p>
     <section class="card console" id="console">
       <div class="console-top">
-        <div>
+        <div class="console-title">
+          <div class="eyebrow">实时观测 · Looking Glass</div>
           <h1 id="heading">从「<span id="nodeName">节点</span>」发起实时诊断</h1>
-          <p class="intro">选择探针，查看从这台服务器出发的延迟、解析与路由。</p>
-        </div>
-        <div class="nodebox">
-          <label for="nodes"><span class="live-dot" aria-hidden="true"></span>在线探针</label>
-          <select id="nodes" disabled><option>正在加载节点…</option></select>
+          <p class="intro">选择在线探针，查看从这台服务器出发的延迟、解析、路由与回程。</p>
         </div>
       </div>
+      <section class="nodebox node-chooser" aria-labelledby="nodePickerTitle">
+        <div class="chooser-head">
+          <div><span class="section-kicker">来源探针</span><h2 id="nodePickerTitle">选择发起探针</h2></div>
+          <span id="nodeSummary" class="chooser-summary">在线节点同步中</span>
+        </div>
+        <div id="nodeGroups" class="node-groups" role="group" aria-label="按地区分组的在线探针"></div>
+        <div class="native-select-wrap"><label for="nodes">精确选择</label><select id="nodes" disabled><option>正在加载节点…</option></select></div>
+      </section>
       <div class="tabs-wrap"><nav class="tabs" role="tablist" aria-label="诊断工具" id="tabs"></nav></div>
       <div role="tabpanel" id="panel" tabindex="0">
-        <p class="sr" id="modeCode">01 / PING</p>
-        <h2 class="sr" id="modeTitle">Ping 延迟</h2>
-        <p id="modeHelp" class="muted"></p>
+        <div class="mode-heading"><span class="mode-code" id="modeCode">Ping</span><h2 id="modeTitle">Ping 延迟</h2><p id="modeHelp" class="muted"></p></div>
         <div id="peerPanel" class="peer-panel" hidden>
           <div class="target-mode" id="targetMode" role="group" aria-label="目标方式">
             <button id="modeManual" type="button" class="segbtn" aria-pressed="true">手动输入</button>

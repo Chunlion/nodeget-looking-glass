@@ -7,13 +7,34 @@
     if (cls) node.className = cls;
     return node;
   };
+  const regionGroups = [
+    { key: 'HK', label: '香港', short: 'HK', match: /香港|香港|hong[\s-]*kong|\bhk\b/i },
+    { key: 'JP', label: '日本', short: 'JP', match: /日本|东京|東京|japan|tokyo|\bjp\b/i },
+    { key: 'US', label: '美国', short: 'US', match: /美国|美國|纽约|紐約|洛杉矶|洛杉磯|united states|new york|los angeles|\bus\b|\busa\b/i },
+    { key: 'EU', label: '欧洲', short: 'EU', match: /德国|德國|西班牙|芬兰|芬蘭|法国|法國|荷兰|荷蘭|英国|瑞典|欧洲|歐洲|germany|spain|finland|france|netherlands|sweden|europe|frankfurt|madrid|helsinki|stockholm|\bde\b|\bes\b|\bfi\b|\bse\b/i },
+  ];
+  function nodeRegion(node) {
+    const name = String(node?.name || '');
+    return regionGroups.find((group) => group.match.test(name)) || { key: 'OTHER', label: '其他地区', short: '—', match: /$^/ };
+  }
+  function nodeSort(a, b) {
+    const ra = regionGroups.findIndex((group) => group.key === nodeRegion(a).key);
+    const rb = regionGroups.findIndex((group) => group.key === nodeRegion(b).key);
+    const ai = ra < 0 ? regionGroups.length : ra;
+    const bi = rb < 0 ? regionGroups.length : rb;
+    if (ai !== bi) return ai - bi;
+    const aSwe = /awsswe|瑞典|sweden|stockholm/i.test(String(a?.name || ''));
+    const bSwe = /awsswe|瑞典|sweden|stockholm/i.test(String(b?.name || ''));
+    if (aSwe !== bSwe) return aSwe ? 1 : -1;
+    return String(a?.name || '').localeCompare(String(b?.name || ''), 'zh-Hans');
+  }
   const views = {
-    ping: ['Ping', 'Ping 延迟', '查看每次探测的响应时间、波动和丢包。', '域名或 IP', '例如：1.1.1.1', 'PING'],
+    ping: ['Ping', 'Ping 延迟', '查看每次探测的响应时间、波动和丢包。', '域名或 IP', '例如：1.1.1.1', 'Ping'],
     tcp: ['TCP', 'TCP 端口握手', '检查从所选节点到目标端口能否建立 TCP 连接。', '主机:端口', '例如：example.com:443 或 [IPv6]:443', 'TCP'],
     http: ['HTTP', 'HTTP / TLS 阶段测速', '分开看 DNS、连接、握手和响应时间。', 'URL 或域名', '例如：https://example.com', 'HTTP'],
     dns: ['DNS', '多源 DNS 对比', '对比不同解析器返回的 IP、TTL 和响应状态。结果不同不等于污染。', '查询域名', '例如：example.com', 'DNS'],
-    trace: ['Traceroute', 'Traceroute 路由', '逐跳查看 IP、自治系统、运营商和往返延迟。', '域名或 IP', '例如：1.1.1.1', 'TRACE'],
-    carriers: ['三网连测', '全国三网一键连测', '对管理员配置的电信、联通和移动目标进行同批测量。', '', '', 'CARRIERS'],
+    trace: ['Traceroute', 'Traceroute 路由', '逐跳查看 IP、自治系统、运营商和往返延迟。', '域名或 IP', '例如：1.1.1.1', 'Trace'],
+    carriers: ['三网连测', '全国三网一键连测', '对管理员配置的电信、联通和移动目标进行同批测量。', '', '', 'Carriers'],
   };
   let mode = 'ping', nodes = [], shortcuts = [], passcode = '', active = null, initialized = false, report = null, themeLocked = false;
   let session = null, expiryTimer = null, rememberMessage = '';
@@ -151,12 +172,15 @@
   }
   function idleState() {
     const idle = el('div', undefined, 'idle');
-    idle.append(el('b', 'READY'), el('p', '尚无测量结果。选择节点后开始诊断。'));
+    const mark = el('span', '—', 'idle-mark');
+    idle.append(mark, el('b', 'READY / STANDBY'), el('p', '选择目标并开始诊断，结果会在此处实时展开。'), el('small', '延迟 · 丢包 · 路由 · DNS', 'idle-hint'));
     return idle;
   }
   function runningState() {
     const box = el('div', undefined, 'running');
-    box.append(el('b', 'RUNNING'), el('p', '正在从所选节点测量，请稍候…'));
+    const skeleton = el('div', undefined, 'loading-skeleton');
+    skeleton.append(el('span'), el('span'), el('span'));
+    box.append(skeleton, el('b', 'RUNNING / STREAMING'), el('p', '正在从所选节点测量，结果会逐步回填。'));
     return box;
   }
   function setReportHead(title, sub) {
@@ -176,8 +200,47 @@
     if (message) status(message);
   }
   function updateNode() {
-    stopRun(); resetPeer(); drawPeerNodes(); resetResults(); $('nodeName').textContent = nodes.find((x) => x.id === $('nodes').value)?.name || '节点';
+    stopRun(); resetPeer(); drawPeerNodes(); resetResults();
+    const selected = nodes.find((x) => x.id === $('nodes').value);
+    $('nodeName').textContent = selected?.name || '节点';
+    if ($('nodeSummary')) $('nodeSummary').textContent = selected ? nodeRegion(selected).label + ' · ' + nodes.length + ' 个在线节点' : '在线节点同步中';
+    for (const button of $('nodeGroups')?.querySelectorAll('[data-node-id]') || []) {
+      const active = button.dataset.nodeId === $('nodes').value;
+      button.setAttribute('aria-pressed', String(active));
+      button.classList.toggle('selected', active);
+    }
     refreshButtons();
+  }
+  function drawNodeGroups() {
+    const box = $('nodeGroups');
+    if (!box) return;
+    box.replaceChildren();
+    const sorted = [...nodes].sort(nodeSort);
+    const groups = new Map();
+    for (const group of [...regionGroups, { key: 'OTHER', label: '其他地区', short: '—' }]) groups.set(group.key, []);
+    for (const node of sorted) groups.get(nodeRegion(node).key)?.push(node);
+    for (const group of [...regionGroups, { key: 'OTHER', label: '其他地区', short: '—' }]) {
+      const items = groups.get(group.key) || [];
+      if (!items.length) continue;
+      const section = el('section', undefined, 'node-group');
+      section.dataset.region = group.key;
+      const head = el('div', undefined, 'node-group-head');
+      head.append(el('span', group.label, 'node-group-label'), el('span', String(items.length), 'node-group-count'));
+      const chips = el('div', undefined, 'node-chip-list');
+      for (const node of items) {
+        const button = el('button', undefined, 'node-chip');
+        button.type = 'button'; button.dataset.nodeId = node.id; button.setAttribute('aria-pressed', String(node.id === $('nodes').value));
+        const dot = el('span', undefined, 'node-chip-dot'); dot.setAttribute('aria-hidden', 'true');
+        const copy = el('span', undefined, 'node-chip-copy');
+        copy.append(el('strong', node.name, 'node-chip-name'), el('small', '在线 · NodeGet', 'node-chip-meta'));
+        button.append(dot, copy);
+        button.addEventListener('click', () => { $('nodes').value = node.id; updateNode(); });
+        chips.append(button);
+      }
+      section.append(head, chips); box.append(section);
+    }
+    if (!sorted.length) box.append(el('div', '暂无在线探针', 'node-empty'));
+    if ($('nodeSummary')) $('nodeSummary').textContent = sorted.length ? sorted.length + ' 个在线节点 · 自动同步' : '暂无在线节点';
   }
   // Never reveal protected content before bootstrap succeeds; this is also
   // enforced by hidden/inert in the original HTML, before JavaScript executes.
@@ -192,6 +255,7 @@
     nodes = []; shortcuts = [];
     $('nodeName').textContent = '节点'; $('nodes').replaceChildren(new Option('请先解锁', ''));
     $('nodes').disabled = true; $('presets').replaceChildren();
+    drawNodeGroups();
     $('target').value = ''; for (const key of Object.keys(drafts)) delete drafts[key];
     $('nodeNotice').hidden = true; $('nodeNoticeText').textContent = '';
     $('rememberNotice').hidden = true; $('rememberNotice').textContent = '';
@@ -249,7 +313,7 @@
         throw new Error('面板配置格式不正确，未加载节点。');
       if (data.publicMode) clearSession();
       protectedMode = !data.publicMode;
-      nodes = data.nodes.filter((x) => x && typeof x.id === 'string' && typeof x.name === 'string');
+      nodes = data.nodes.filter((x) => x && typeof x.id === 'string' && typeof x.name === 'string').sort(nodeSort);
       restoreInbound();
       if (protectedMode) for (const [peer,value] of ephemeral) {
         if (nodes.some(n=>n.id===peer)) { inbound.set(peer,value); volatileInbound.add(peer); }
@@ -259,6 +323,7 @@
       if (nodes.some((x) => x.id === selectedNode)) $('nodes').value = selectedNode;
       if (!nodes.length) $('nodes').append(new Option('没有在线节点', ''));
       $('nodes').disabled = !nodes.length;
+      drawNodeGroups();
       $('scope').textContent = data.publicMode ? '公开模式 · 仅限预设目标' : '口令模式 · 单目标诊断';
       $('nodeNotice').hidden = nodes.length > 0 && (!selectedNode || nodes.some((x) => x.id === selectedNode));
       $('nodeNoticeText').textContent = !nodes.length ? '当前没有可用的在线节点。' : '链接中的节点不在线，已选择可用节点。';
@@ -696,8 +761,7 @@
     else peerApplied = null;
     stopRun(); mode = key;
     const [label, title, help, caption, placeholder, code] = views[key];
-    const idx = Object.keys(views).indexOf(key);
-    $('modeCode').textContent = String(idx + 1).padStart(2, '0') + ' / ' + code;
+    $('modeCode').textContent = code;
     $('modeTitle').textContent = title; $('modeHelp').textContent = help;
     $('targetLabel').textContent = caption; $('target').placeholder = placeholder;
     $('targetbox').hidden = key === 'carriers'; $('target').required = key !== 'carriers';
@@ -817,10 +881,76 @@
     const wrap = el('span'); const i = knownAsn.indexOf(hop.asn), label = hop.badge?.label;
     const badge = el('span', hop.asn, 'tag' + (i === -1 ? '' : ' c' + i));
     wrap.append(badge);
+    const line = lineBadge(hop);
+    if (line) wrap.append(document.createTextNode(' '), el('span', line, 'line-badge ' + lineTone(line)));
     if (label && label !== hop.asn) wrap.append(document.createTextNode(' '), el('span', label, 'tag' + (i === -1 ? '' : ' c' + i)));
     if (hop.operator && hop.operator !== label && hop.operator !== hop.asn && !(label && label.includes(hop.operator))) wrap.append(document.createTextNode(' ' + hop.operator));
     if (hop.location) wrap.append(el('span', hop.location, 'hop-loc'));
     return wrap;
+  }
+  function lineBadge(hop) {
+    const asn = String(hop?.asn || '').toUpperCase();
+    const text = String(hop?.badge?.label || '') + ' ' + String(hop?.operator || '');
+    if (asn === 'AS4809' || /CN2/i.test(text)) return 'CN2 / AS4809';
+    if (asn === 'AS9929' || /CUII/i.test(text)) return 'CUII 9929';
+    if (asn === 'AS4134' || /163/i.test(text)) return '163 骨干';
+    if (asn === 'AS4837' || /4837|169/i.test(text)) return '联通 4837';
+    if (asn === 'AS58807' || asn === 'AS58453' || /CMI/i.test(text)) return 'CMI';
+    if (asn === 'AS9808' || /CMIN2/i.test(text)) return 'CMIN2';
+    if (asn === 'AS9002' || /RETN/i.test(text)) return 'RETN';
+    if (/NTT/i.test(text)) return 'NTT';
+    if (/PCCW/i.test(text)) return 'PCCW';
+    if (/Arelion|Telia/i.test(text)) return 'Arelion';
+    if (/GTT/i.test(text)) return 'GTT';
+    return '';
+  }
+  function lineTone(label) {
+    if (/CN2|CUII|163|4837|CMI|CMIN2/i.test(label)) return 'domestic';
+    if (/RETN|NTT|PCCW|Arelion|GTT/i.test(label)) return 'transit';
+    return 'neutral';
+  }
+  function traceTopology(out, hops) {
+    const card = el('section', undefined, 'trace-topology-card');
+    const head = el('div', undefined, 'trace-topology-head');
+    head.append(el('div', undefined, 'trace-topology-title')); head.firstChild.append(el('span', '路由拓扑', 'section-kicker'), el('h3', '逐跳路径', 'trace-topology-heading'));
+    head.append(el('span', 'RTT 分档 · 丢包标红', 'trace-topology-note'));
+    const flow = el('div', undefined, 'trace-flow');
+    hops.forEach((hop, index) => {
+      if (index) {
+        const link = el('span', undefined, 'trace-link ' + latencyTier(hop.avgMs));
+        link.append(el('span', Number.isFinite(hop.avgMs) ? ms(hop.avgMs) : '—', 'trace-link-label'));
+        flow.append(link);
+      }
+      const timeout = !hop.ip || !Number.isFinite(hop.avgMs);
+      const node = el('article', undefined, 'trace-node' + (timeout ? ' loss' : ''));
+      const nodeHead = el('div', undefined, 'trace-node-head');
+      nodeHead.append(el('span', '#' + hop.ttl, 'trace-ttl'), el('span', timeout ? 'TIMEOUT' : latencyTier(hop.avgMs).toUpperCase(), 'trace-state ' + (timeout ? 'loss' : latencyTier(hop.avgMs))));
+      const line = lineBadge(hop);
+      const operator = hop.operator || hop.badge?.label || '未知网络';
+      node.append(nodeHead, el('strong', hop.ip || '*', 'trace-ip'), el('span', line || operator, 'trace-operator'));
+      if (hop.location) node.append(el('span', hop.location, 'trace-location'));
+      flow.append(node);
+    });
+    card.append(head, flow); out.append(card);
+  }
+  function traceSummary(hops) {
+    return hops.map((hop) => {
+      const line = lineBadge(hop);
+      return ['#' + hop.ttl, hop.ip || '*', hop.asn || '—', line || hop.operator || '—', Number.isFinite(hop.avgMs) ? ms(hop.avgMs) : 'TIMEOUT'].join('  ');
+    }).join('\n');
+  }
+  function traceRawSummary(out, hops) {
+    const details = el('details', undefined, 'trace-raw');
+    const summary = el('summary'); summary.append(el('span', '跳点文本输出'), el('span', '展开 / 复制', 'trace-raw-action'));
+    const toolbar = el('div', undefined, 'trace-raw-toolbar');
+    const copy = el('button', '复制摘要', 'secondary'); copy.type = 'button';
+    const pre = el('pre', traceSummary(hops), 'trace-raw-text');
+    copy.addEventListener('click', async () => {
+      try { await navigator.clipboard.writeText(pre.textContent || ''); copy.textContent = '已复制'; setTimeout(() => { copy.textContent = '复制摘要'; }, 1400); }
+      catch { copy.textContent = '请手动选择文本'; }
+    });
+    toolbar.append(el('span', '接口仅返回已解析跳点，以下内容为安全可复制摘要。', 'trace-raw-note'), copy);
+    details.append(summary, toolbar, pre); out.append(details);
   }
   function hopList(out, hops) {
     const max = Math.max(1, ...hops.map((h) => Number.isFinite(h.avgMs) ? h.avgMs : 0));
@@ -854,7 +984,14 @@
         const stats = el('div', undefined, 'carrier-stats');
         const lossTier = r.lossPercent > 0 ? (r.lossPercent >= 50 ? 'bad' : 'warn') : '';
         stats.append(el('span', ms(r.avgMs), 'num ' + latencyTier(r.avgMs)), el('span', num(r.lossPercent, '%') + ' 丢包', 'num ' + lossTier));
-        row.append(stats, el('div', r.target, 'path'), el('div', (r.asns || []).join(' → ') || '未取得', 'path'));
+        const path = el('div', undefined, 'path line-path');
+        if (Array.isArray(r.asns) && r.asns.length) {
+          r.asns.forEach((asn, index) => {
+            if (index) path.append(document.createTextNode(' → '));
+            path.append(el('span', lineBadge({asn}) || asn, 'line-badge ' + lineTone(lineBadge({asn}) || '')));
+          });
+        } else path.textContent = '未取得';
+        row.append(stats, el('div', r.target, 'path'), path);
         if (r.notice) row.append(el('div', r.notice, 'note'));
         list.append(row);
       }
@@ -916,7 +1053,7 @@
         const last = hops.filter((h) => Number.isFinite(h.avgMs)).at(-1)?.avgMs;
         metrics(out,[['跳数', hops.length],['有效跳点', reached],['末跳延迟', ms(last), 'lead']]);
         if (!hops.length) addNotes(out,'本次路由没有返回跳点。');
-        else hopList(out, hops);
+        else { traceTopology(out, hops); hopList(out, hops); traceRawSummary(out, hops); }
         if (hops.some((h)=>h.asn === 'AS4809')) out.append(header('AS4809 表示经过 CN2，单个 ASN 不能证明该线路是 GIA。'));
         break;
       }

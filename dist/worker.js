@@ -1613,7 +1613,8 @@ var renderPage = () => `<!doctype html>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="color-scheme" content="light dark">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-cEec6fbSlD5sAvLc6R+ONVfFplcpb/CyrLLYgpgI4ks='; style-src 'sha256-jclf8nozRZslknXrOdl0ISNUboRD6YMiCBM4MCKIFwg=' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta name="theme-color" content="#0a0d12">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-jqsdw06GA7CbfJE0NLyUhqVSPpVRU++wAtNNjW7u1vY='; style-src 'sha256-pik4uxiAVRoTTWEZMM9KebVhKPF7++ILnCm8oqXKa3M=' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'">
   <meta name="referrer" content="no-referrer">
   <title>Looking Glass · NodeGet</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2032%2032%22%3E%3Crect%20x%3D%221.5%22%20y%3D%221.5%22%20width%3D%2229%22%20height%3D%2229%22%20rx%3D%227%22%20fill%3D%22%2309090b%22%20stroke%3D%22%2327272a%22%2F%3E%3Cpath%20d%3D%22M7%2017.5h4.2l2.6-6.4%203.6%2012.2%202.8-7.4H25%22%20fill%3D%22none%22%20stroke%3D%22%23fafafa%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%2F%3E%3C%2Fsvg%3E">
@@ -1748,7 +1749,7 @@ html, body { margin: 0; min-height: 100%; -webkit-font-smoothing: antialiased; -
 body { color: var(--ink); background: var(--bg); font: 13.5px/1.5 var(--sans); font-variant-numeric: tabular-nums; }
 [hidden] { display: none !important; }
 .shell { width: min(1080px, calc(100% - 40px)); margin-inline: auto; }
-.mast { position: sticky; top: 0; z-index: 5; border-bottom: 1px solid var(--border); background: color-mix(in srgb, var(--bg) 92%, transparent); backdrop-filter: blur(10px); }
+.mast { position: sticky; top: 0; z-index: 5; border-bottom: 1px solid var(--border); background: var(--bg); }
 .mastrow, .brand, .mast-tools, .copybar, .foot, .tabs, .inputrow, .presets, .access-row, .result-tools, .carrier-head, .preset, .target-mode, .peer-tools, .peer-resolved, .peer-editor-actions { display: flex; align-items: center; }
 .mastrow, .foot, .resulthead, .carrier-head, .console-top, .peer-editor-head { justify-content: space-between; }
 .mastrow { min-height: 52px; gap: 12px; }
@@ -1789,7 +1790,7 @@ button { cursor: pointer; }
 button:disabled, select:disabled { opacity: .45; cursor: default; }
 :focus-visible { outline: 2px solid color-mix(in srgb, var(--ink) 55%, transparent); outline-offset: 2px; }
 .tabs-wrap { position: relative; margin: 0 0 12px; }
-.tabs { gap: 2px; overflow-x: auto; padding: 2px 10px; scrollbar-width: none; -webkit-mask-image: linear-gradient(90deg, transparent, #000 14px, #000 calc(100% - 14px), transparent); mask-image: linear-gradient(90deg, transparent, #000 14px, #000 calc(100% - 14px), transparent); }
+.tabs { gap: 2px; overflow-x: auto; padding: 2px 10px; scrollbar-width: none; }
 .tabs::-webkit-scrollbar { display: none; }
 .tab { flex: 0 0 auto; white-space: nowrap; border: 0; background: var(--tab); color: var(--muted); padding: 6px 10px; border-radius: var(--radius); font-size: 12.5px; font-weight: 500; min-height: 32px; }
 .tab[aria-selected=true] { background: var(--tab-on); color: var(--tab-on-ink); }
@@ -1982,13 +1983,267 @@ textarea { font-family: var(--mono); }
   .target-mode { width: 100%; }
   .segbtn { flex: 1; }
 }
+
+/* v2 console treatment: dense, quiet, and operational. */
+:root {
+  --bg: #f3f5f7;
+  --card: #ffffff;
+  --field: #f7f8fa;
+  --inset: #eef1f4;
+  --border: #dce1e7;
+  --hair: #cfd6de;
+  --ink: #10151b;
+  --muted: #5e6874;
+  --sub: #87919d;
+  --btn: #13202b;
+  --btn-ink: #f8fafc;
+  --btn-hover: #223442;
+  --tab: #eef1f4;
+  --tab-on: #13202b;
+  --tab-on-ink: #f8fafc;
+  --ok: #147d63;
+  --ok-bg: #e8f5f0;
+  --warn: #a36112;
+  --warn-bg: #fff6e8;
+  --bad: #b4233c;
+  --bad-bg: #fff0f2;
+  --fast: #147d63;
+  --medium: #a36112;
+  --slow: #b44d1d;
+  --timeout: #8b949e;
+  --bar: #cfd6de;
+  --accent: #147d63;
+  --accent-soft: #dcefe9;
+  --ctl: 40px;
+  --radius: 9px;
+}
+:root[data-theme=dark], :root:not([data-theme]) {
+  --bg: #0a0d12;
+  --card: #10151b;
+  --field: #131a21;
+  --inset: #0b1016;
+  --border: #26313c;
+  --hair: #34414d;
+  --ink: #edf2f7;
+  --muted: #9aa6b2;
+  --sub: #6f7d8b;
+  --btn: #e8eef3;
+  --btn-ink: #0b1016;
+  --btn-hover: #ffffff;
+  --tab: #131a21;
+  --tab-on: #e8eef3;
+  --tab-on-ink: #0b1016;
+  --ok: #43b98a;
+  --ok-bg: rgba(67, 185, 138, .12);
+  --warn: #e0a34d;
+  --warn-bg: rgba(224, 163, 77, .12);
+  --bad: #f07d91;
+  --bad-bg: rgba(240, 125, 145, .12);
+  --fast: #43b98a;
+  --medium: #e0a34d;
+  --slow: #e28b54;
+  --timeout: #758290;
+  --bar: #34414d;
+  --accent: #43b98a;
+  --accent-soft: rgba(67, 185, 138, .12);
+}
+:root[data-theme=light] {
+  --bg: #f3f5f7;
+  --card: #ffffff;
+  --field: #f7f8fa;
+  --inset: #eef1f4;
+  --border: #dce1e7;
+  --hair: #cfd6de;
+  --ink: #10151b;
+  --muted: #5e6874;
+  --sub: #87919d;
+  --btn: #13202b;
+  --btn-ink: #f8fafc;
+  --btn-hover: #223442;
+  --tab: #eef1f4;
+  --tab-on: #13202b;
+  --tab-on-ink: #f8fafc;
+  --ok: #147d63;
+  --ok-bg: #e8f5f0;
+  --warn: #a36112;
+  --warn-bg: #fff6e8;
+  --bad: #b4233c;
+  --bad-bg: #fff0f2;
+  --fast: #147d63;
+  --medium: #a36112;
+  --slow: #b44d1d;
+  --timeout: #8b949e;
+  --bar: #cfd6de;
+  --accent: #147d63;
+  --accent-soft: #dcefe9;
+}
+html { background: var(--bg); }
+body { background: var(--bg); font-size: 13px; letter-spacing: .005em; }
+.shell { width: min(1180px, calc(100% - 32px)); }
+.mast { position: sticky; background: var(--bg); border-bottom-color: var(--border); }
+.mastrow { min-height: 58px; }
+.brand { gap: 10px; }
+.logo { flex: 0 0 auto; }
+.logo rect { stroke: var(--accent); }
+.logo path { stroke: var(--ink); }
+.brand-kicker, .section-kicker, .readout-label { letter-spacing: .1em; font-size: 9px; color: var(--sub); }
+.brand b { font-size: 14px; letter-spacing: -.015em; }
+.iconbtn, .secondary, .linkbtn { border-color: var(--hair); background: transparent; }
+.iconbtn:hover, .secondary:hover, .linkbtn:hover { border-color: var(--ink); background: var(--field); }
+.console, .results { margin-top: 12px; }
+.card { border-radius: 10px; border-color: var(--border); background: var(--card); box-shadow: 0 10px 24px rgba(8, 15, 23, .05); }
+:root[data-theme=dark] .card, :root:not([data-theme]) .card { box-shadow: 0 14px 28px rgba(0, 0, 0, .18); }
+.console { padding: 18px; border-top: 2px solid var(--accent); }
+.console-top { align-items: flex-start; margin-bottom: 18px; }
+.console-title { min-width: 0; }
+.eyebrow { color: var(--accent); font: 600 10px/1.2 var(--mono); letter-spacing: .1em; text-transform: uppercase; margin-bottom: 7px; }
+.live-dot { width: 7px; height: 7px; margin-right: 7px; box-shadow: 0 0 0 3px var(--accent-soft); }
+.console-title h1 { font-size: clamp(20px, 2.3vw, 26px); letter-spacing: -.045em; }
+.intro { margin-top: 7px; max-width: 620px; font-size: 12.5px; }
+.console-readout { display: grid; gap: 4px; justify-items: end; padding-top: 4px; font-family: var(--mono); }
+.console-readout strong { color: var(--accent); font-size: 12px; letter-spacing: .12em; }
+.node-chooser { min-width: 0; padding: 13px 14px; border: 1px solid var(--border); background: var(--field); box-shadow: none; }
+.chooser-head { display: flex; justify-content: space-between; gap: 12px; align-items: end; margin-bottom: 10px; }
+.chooser-head h2 { margin-top: 3px; font-size: 14px; }
+.chooser-summary { color: var(--muted); font: 11px var(--mono); white-space: nowrap; }
+.node-groups { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.node-group { min-width: 0; border: 1px solid var(--border); background: var(--card); border-radius: 8px; padding: 8px; }
+.node-group-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 7px; }
+.node-group-label { font: 600 11px var(--mono); color: var(--muted); }
+.node-group-count { color: var(--sub); font: 10px var(--mono); }
+.node-chip-list { display: grid; gap: 5px; }
+.node-chip { display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; border: 1px solid transparent; border-radius: 7px; padding: 7px 8px; color: var(--ink); background: transparent; text-align: left; }
+.node-chip:hover { background: var(--field); border-color: var(--hair); }
+.node-chip.selected { background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); }
+.node-chip-dot { width: 7px; height: 7px; flex: 0 0 auto; border-radius: 50%; background: var(--ok); }
+.node-chip-copy { display: grid; min-width: 0; gap: 2px; }
+.node-chip-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 600; }
+.node-chip-meta { color: var(--muted); font: 10px var(--mono); }
+.native-select-wrap { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.tabs-wrap { margin: 16px 0 12px; }
+.tabs { gap: 4px; padding: 4px; overflow-x: auto; border: 1px solid var(--border); border-radius: 9px; background: var(--field); -webkit-mask-image: none; mask-image: none; }
+.tab { min-height: 34px; padding: 7px 13px; border-radius: 6px; font-size: 12px; }
+.tab[aria-selected=true] { background: var(--tab-on); color: var(--tab-on-ink); box-shadow: none; }
+.mode-heading { display: grid; grid-template-columns: auto auto minmax(0, 1fr); align-items: baseline; gap: 10px; margin-bottom: 10px; }
+.mode-code { color: var(--accent); font: 600 10px var(--mono); letter-spacing: .08em; }
+.mode-title { font-size: 15px; }
+.mode-heading .muted { margin: 0; font-size: 12px; }
+.inputrow { gap: 8px; }
+.targetbox input { border-color: var(--hair); background: var(--inset); }
+.targetbox input:focus, input:focus, select:focus, textarea:focus { border-color: var(--accent); outline-color: var(--accent); }
+.primary { background: var(--btn); border-color: var(--btn); }
+.primary:not(:disabled):hover { background: var(--btn-hover); border-color: var(--btn-hover); }
+.start { min-width: 132px; }
+.presets { gap: 5px; margin-top: 10px; }
+.presets small { font: 10px var(--mono); letter-spacing: .06em; text-transform: uppercase; }
+.preset { min-height: 29px; padding: 5px 8px; border-color: var(--border); background: var(--field); }
+.preset-value { font-size: 11px; }
+.results { padding: 15px 18px 18px; }
+.resulthead { padding-bottom: 12px; margin-bottom: 14px; border-bottom-color: var(--border); }
+.result-copy h2 { font-size: 15px; }
+.result-sub { margin-top: 4px; }
+.status { font-family: var(--mono); border-color: var(--hair); }
+.metrics { gap: 7px; margin-bottom: 14px; }
+.metric { border-radius: 8px; padding: 9px 10px; background: var(--field); }
+.metric small { font-family: var(--mono); letter-spacing: .04em; }
+.metric strong { font-variant-numeric: tabular-nums; }
+.metric.lead { border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); background: var(--accent-soft); }
+.badge, .tag, .line-badge { font-variant-numeric: tabular-nums; }
+.line-badge { display: inline-flex; align-items: center; margin: 2px 3px 2px 0; padding: 2px 6px; border-radius: 5px; border: 1px solid var(--hair); color: var(--muted); font: 600 10px/1.3 var(--mono); white-space: nowrap; }
+.line-badge.domestic { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); background: var(--accent-soft); }
+.line-badge.transit { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 45%, var(--border)); background: var(--warn-bg); }
+.trace-topology-card { margin: 0 0 14px; padding: 12px; border: 1px solid var(--border); border-radius: 9px; background: var(--field); }
+.trace-topology-head { display: flex; justify-content: space-between; gap: 12px; align-items: end; margin-bottom: 11px; }
+.trace-topology-heading { margin-top: 3px; font-size: 14px; }
+.trace-topology-note, .trace-raw-note { color: var(--muted); font: 10px var(--mono); }
+.trace-flow { display: flex; align-items: stretch; min-width: max-content; overflow-x: auto; padding: 2px 2px 5px; }
+.trace-node { width: 148px; min-height: 94px; flex: 0 0 148px; display: grid; align-content: start; gap: 5px; padding: 9px; border: 1px solid var(--hair); border-radius: 8px; background: var(--card); }
+.trace-node.loss { border-color: var(--bad); background: var(--bad-bg); }
+.trace-node-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.trace-ttl, .trace-state { font: 600 10px var(--mono); letter-spacing: .04em; }
+.trace-ttl { color: var(--sub); }
+.trace-state.fast { color: var(--fast); }
+.trace-state.medium { color: var(--medium); }
+.trace-state.slow { color: var(--slow); }
+.trace-state.loss { color: var(--bad); }
+.trace-ip { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 600 12px var(--mono); }
+.trace-operator, .trace-location { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 11px; }
+.trace-location { font-family: var(--sans); }
+.trace-link { width: 52px; flex: 0 0 52px; position: relative; display: grid; place-items: center; color: var(--sub); font: 10px var(--mono); }
+.trace-link::before { content: ''; width: 100%; height: 1px; background: var(--hair); }
+.trace-link::after { content: ''; position: absolute; right: 0; top: 50%; width: 5px; height: 5px; border-top: 1px solid currentColor; border-right: 1px solid currentColor; transform: translateY(-50%) rotate(45deg); }
+.trace-link.fast { color: var(--fast); }
+.trace-link.medium { color: var(--medium); }
+.trace-link.slow { color: var(--slow); }
+.trace-link.timeout { color: var(--bad); }
+.trace-link-label { position: absolute; top: 7px; white-space: nowrap; }
+.trace-raw { margin: 12px 0; border-top: 1px solid var(--border); }
+.trace-raw summary { display: flex; justify-content: space-between; align-items: center; gap: 12px; cursor: pointer; padding: 10px 0; color: var(--muted); font-size: 12px; }
+.trace-raw summary::marker { color: var(--accent); }
+.trace-raw-action { color: var(--accent); font: 10px var(--mono); }
+.trace-raw-toolbar { display: flex; justify-content: space-between; gap: 10px; align-items: center; margin-bottom: 7px; }
+.trace-raw-toolbar .secondary { min-height: 30px; padding: 5px 8px; font-size: 11px; }
+.trace-raw-text { max-height: 220px; overflow: auto; margin: 0; padding: 10px; border: 1px solid var(--border); border-radius: 7px; background: var(--inset); color: var(--muted); font: 11px/1.6 var(--mono); white-space: pre; }
+.hops { font-variant-numeric: tabular-nums; }
+.hops .hop.timeout { background: var(--bad-bg); box-shadow: inset 3px 0 0 var(--bad); }
+.hop.timeout td { color: var(--bad); }
+.carriers { gap: 10px; }
+.carrier { border-radius: 8px; background: var(--field); }
+.path { font-variant-numeric: tabular-nums; }
+.idle-mark { display: grid; place-items: center; width: 34px; height: 34px; border: 1px solid var(--accent); border-radius: 7px; color: var(--accent); font: 600 11px var(--mono); }
+.idle-hint { color: var(--sub); font: 10px var(--mono); letter-spacing: .08em; }
+.loading-skeleton { display: grid; gap: 6px; width: min(280px, 80%); }
+.loading-skeleton span { display: block; height: 7px; border-radius: 2px; background: var(--border); animation: loadpulse 1.15s ease-in-out infinite; }
+.loading-skeleton span:nth-child(2) { width: 75%; animation-delay: .12s; }
+.loading-skeleton span:nth-child(3) { width: 52%; animation-delay: .24s; }
+@keyframes loadpulse { 50% { opacity: .35; } }
+.peer-panel { padding-top: 2px; }
+.peer-pick, .peer-editor { border-color: var(--border); background: var(--field); }
+.peer-source { background: var(--card); }
+.foot { color: var(--sub); font-family: var(--mono); font-size: 10px; }
+
+@media (max-width: 980px) {
+  .node-groups { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 700px) {
+  .shell { width: calc(100% - 20px); }
+  .mastrow { min-height: 52px; }
+  .brand-kicker { display: none; }
+  .console, .results { padding-inline: 12px; }
+  .console-top { gap: 12px; }
+  .console-readout { display: none; }
+  .node-groups { grid-template-columns: 1fr; gap: 6px; }
+  .node-group { padding: 7px; }
+  .node-chip-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .chooser-head { align-items: start; flex-direction: column; gap: 4px; }
+  .chooser-summary { white-space: normal; }
+  .mode-heading { grid-template-columns: auto 1fr; gap: 4px 8px; }
+  .mode-heading .muted { grid-column: 1 / -1; margin-top: 2px; }
+  .inputrow { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
+  .targetbox { grid-column: 1 / -1; }
+  .start { min-width: 0; }
+  .trace-topology-head, .trace-raw-toolbar { align-items: flex-start; flex-direction: column; }
+  .trace-flow { display: grid; min-width: 0; gap: 0; overflow-x: visible; }
+  .trace-node { width: 100%; min-height: 0; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 6px 9px; }
+  .trace-node-head { grid-row: span 2; display: grid; gap: 4px; justify-items: start; }
+  .trace-ip { grid-column: 2; }
+  .trace-operator, .trace-location { grid-column: 2; }
+  .trace-link { width: 100%; height: 26px; display: grid; grid-template-columns: 1fr auto; gap: 8px; }
+  .trace-link::before { width: 1px; height: 100%; justify-self: 17px; }
+  .trace-link::after { right: auto; left: 15px; top: auto; bottom: 0; transform: rotate(135deg); }
+  .trace-link-label { position: static; justify-self: start; }
+  .foot { align-items: flex-start; flex-direction: column; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .loading-skeleton span { animation: none; }
+}
 </style>
 </head>
 <body>
   <header class="mast"><div class="shell mastrow">
     <div class="brand">
       <svg class="logo" viewBox="0 0 32 32" width="22" height="22" aria-hidden="true"><rect x="1.5" y="1.5" width="29" height="29" rx="7"/><path d="M7 17.5h4.2l2.6-6.4 3.6 12.2 2.8-7.4H25"/></svg>
-      <div class="brand-text"><span class="brand-kicker">NodeGet</span><b>Looking Glass</b></div>
+      <div class="brand-text"><span class="brand-kicker">NODEGET · NETWORK OBSERVABILITY</span><b>Looking Glass</b></div>
     </div>
     <div class="mast-tools">
       <span id="scope" class="scope" hidden></span>
@@ -2026,20 +2281,23 @@ textarea { font-family: var(--mono); }
     <p id="rememberNotice" class="callout" role="status" hidden></p>
     <section class="card console" id="console">
       <div class="console-top">
-        <div>
+        <div class="console-title">
+          <div class="eyebrow">实时观测 · Looking Glass</div>
           <h1 id="heading">从「<span id="nodeName">节点</span>」发起实时诊断</h1>
-          <p class="intro">选择探针，查看从这台服务器出发的延迟、解析与路由。</p>
-        </div>
-        <div class="nodebox">
-          <label for="nodes"><span class="live-dot" aria-hidden="true"></span>在线探针</label>
-          <select id="nodes" disabled><option>正在加载节点…</option></select>
+          <p class="intro">选择在线探针，查看从这台服务器出发的延迟、解析、路由与回程。</p>
         </div>
       </div>
+      <section class="nodebox node-chooser" aria-labelledby="nodePickerTitle">
+        <div class="chooser-head">
+          <div><span class="section-kicker">来源探针</span><h2 id="nodePickerTitle">选择发起探针</h2></div>
+          <span id="nodeSummary" class="chooser-summary">在线节点同步中</span>
+        </div>
+        <div id="nodeGroups" class="node-groups" role="group" aria-label="按地区分组的在线探针"></div>
+        <div class="native-select-wrap"><label for="nodes">精确选择</label><select id="nodes" disabled><option>正在加载节点…</option></select></div>
+      </section>
       <div class="tabs-wrap"><nav class="tabs" role="tablist" aria-label="诊断工具" id="tabs"></nav></div>
       <div role="tabpanel" id="panel" tabindex="0">
-        <p class="sr" id="modeCode">01 / PING</p>
-        <h2 class="sr" id="modeTitle">Ping 延迟</h2>
-        <p id="modeHelp" class="muted"></p>
+        <div class="mode-heading"><span class="mode-code" id="modeCode">Ping</span><h2 id="modeTitle">Ping 延迟</h2><p id="modeHelp" class="muted"></p></div>
         <div id="peerPanel" class="peer-panel" hidden>
           <div class="target-mode" id="targetMode" role="group" aria-label="目标方式">
             <button id="modeManual" type="button" class="segbtn" aria-pressed="true">手动输入</button>
@@ -2123,13 +2381,34 @@ textarea { font-family: var(--mono); }
     if (cls) node.className = cls;
     return node;
   };
+  const regionGroups = [
+    { key: 'HK', label: '香港', short: 'HK', match: /香港|香港|hong[\\s-]*kong|\\bhk\\b/i },
+    { key: 'JP', label: '日本', short: 'JP', match: /日本|东京|東京|japan|tokyo|\\bjp\\b/i },
+    { key: 'US', label: '美国', short: 'US', match: /美国|美國|纽约|紐約|洛杉矶|洛杉磯|united states|new york|los angeles|\\bus\\b|\\busa\\b/i },
+    { key: 'EU', label: '欧洲', short: 'EU', match: /德国|德國|西班牙|芬兰|芬蘭|法国|法國|荷兰|荷蘭|英国|瑞典|欧洲|歐洲|germany|spain|finland|france|netherlands|sweden|europe|frankfurt|madrid|helsinki|stockholm|\\bde\\b|\\bes\\b|\\bfi\\b|\\bse\\b/i },
+  ];
+  function nodeRegion(node) {
+    const name = String(node?.name || '');
+    return regionGroups.find((group) => group.match.test(name)) || { key: 'OTHER', label: '其他地区', short: '—', match: /$^/ };
+  }
+  function nodeSort(a, b) {
+    const ra = regionGroups.findIndex((group) => group.key === nodeRegion(a).key);
+    const rb = regionGroups.findIndex((group) => group.key === nodeRegion(b).key);
+    const ai = ra < 0 ? regionGroups.length : ra;
+    const bi = rb < 0 ? regionGroups.length : rb;
+    if (ai !== bi) return ai - bi;
+    const aSwe = /awsswe|瑞典|sweden|stockholm/i.test(String(a?.name || ''));
+    const bSwe = /awsswe|瑞典|sweden|stockholm/i.test(String(b?.name || ''));
+    if (aSwe !== bSwe) return aSwe ? 1 : -1;
+    return String(a?.name || '').localeCompare(String(b?.name || ''), 'zh-Hans');
+  }
   const views = {
-    ping: ['Ping', 'Ping 延迟', '查看每次探测的响应时间、波动和丢包。', '域名或 IP', '例如：1.1.1.1', 'PING'],
+    ping: ['Ping', 'Ping 延迟', '查看每次探测的响应时间、波动和丢包。', '域名或 IP', '例如：1.1.1.1', 'Ping'],
     tcp: ['TCP', 'TCP 端口握手', '检查从所选节点到目标端口能否建立 TCP 连接。', '主机:端口', '例如：example.com:443 或 [IPv6]:443', 'TCP'],
     http: ['HTTP', 'HTTP / TLS 阶段测速', '分开看 DNS、连接、握手和响应时间。', 'URL 或域名', '例如：https://example.com', 'HTTP'],
     dns: ['DNS', '多源 DNS 对比', '对比不同解析器返回的 IP、TTL 和响应状态。结果不同不等于污染。', '查询域名', '例如：example.com', 'DNS'],
-    trace: ['Traceroute', 'Traceroute 路由', '逐跳查看 IP、自治系统、运营商和往返延迟。', '域名或 IP', '例如：1.1.1.1', 'TRACE'],
-    carriers: ['三网连测', '全国三网一键连测', '对管理员配置的电信、联通和移动目标进行同批测量。', '', '', 'CARRIERS'],
+    trace: ['Traceroute', 'Traceroute 路由', '逐跳查看 IP、自治系统、运营商和往返延迟。', '域名或 IP', '例如：1.1.1.1', 'Trace'],
+    carriers: ['三网连测', '全国三网一键连测', '对管理员配置的电信、联通和移动目标进行同批测量。', '', '', 'Carriers'],
   };
   let mode = 'ping', nodes = [], shortcuts = [], passcode = '', active = null, initialized = false, report = null, themeLocked = false;
   let session = null, expiryTimer = null, rememberMessage = '';
@@ -2267,12 +2546,15 @@ textarea { font-family: var(--mono); }
   }
   function idleState() {
     const idle = el('div', undefined, 'idle');
-    idle.append(el('b', 'READY'), el('p', '尚无测量结果。选择节点后开始诊断。'));
+    const mark = el('span', '—', 'idle-mark');
+    idle.append(mark, el('b', 'READY / STANDBY'), el('p', '选择目标并开始诊断，结果会在此处实时展开。'), el('small', '延迟 · 丢包 · 路由 · DNS', 'idle-hint'));
     return idle;
   }
   function runningState() {
     const box = el('div', undefined, 'running');
-    box.append(el('b', 'RUNNING'), el('p', '正在从所选节点测量，请稍候…'));
+    const skeleton = el('div', undefined, 'loading-skeleton');
+    skeleton.append(el('span'), el('span'), el('span'));
+    box.append(skeleton, el('b', 'RUNNING / STREAMING'), el('p', '正在从所选节点测量，结果会逐步回填。'));
     return box;
   }
   function setReportHead(title, sub) {
@@ -2292,8 +2574,47 @@ textarea { font-family: var(--mono); }
     if (message) status(message);
   }
   function updateNode() {
-    stopRun(); resetPeer(); drawPeerNodes(); resetResults(); $('nodeName').textContent = nodes.find((x) => x.id === $('nodes').value)?.name || '节点';
+    stopRun(); resetPeer(); drawPeerNodes(); resetResults();
+    const selected = nodes.find((x) => x.id === $('nodes').value);
+    $('nodeName').textContent = selected?.name || '节点';
+    if ($('nodeSummary')) $('nodeSummary').textContent = selected ? nodeRegion(selected).label + ' · ' + nodes.length + ' 个在线节点' : '在线节点同步中';
+    for (const button of $('nodeGroups')?.querySelectorAll('[data-node-id]') || []) {
+      const active = button.dataset.nodeId === $('nodes').value;
+      button.setAttribute('aria-pressed', String(active));
+      button.classList.toggle('selected', active);
+    }
     refreshButtons();
+  }
+  function drawNodeGroups() {
+    const box = $('nodeGroups');
+    if (!box) return;
+    box.replaceChildren();
+    const sorted = [...nodes].sort(nodeSort);
+    const groups = new Map();
+    for (const group of [...regionGroups, { key: 'OTHER', label: '其他地区', short: '—' }]) groups.set(group.key, []);
+    for (const node of sorted) groups.get(nodeRegion(node).key)?.push(node);
+    for (const group of [...regionGroups, { key: 'OTHER', label: '其他地区', short: '—' }]) {
+      const items = groups.get(group.key) || [];
+      if (!items.length) continue;
+      const section = el('section', undefined, 'node-group');
+      section.dataset.region = group.key;
+      const head = el('div', undefined, 'node-group-head');
+      head.append(el('span', group.label, 'node-group-label'), el('span', String(items.length), 'node-group-count'));
+      const chips = el('div', undefined, 'node-chip-list');
+      for (const node of items) {
+        const button = el('button', undefined, 'node-chip');
+        button.type = 'button'; button.dataset.nodeId = node.id; button.setAttribute('aria-pressed', String(node.id === $('nodes').value));
+        const dot = el('span', undefined, 'node-chip-dot'); dot.setAttribute('aria-hidden', 'true');
+        const copy = el('span', undefined, 'node-chip-copy');
+        copy.append(el('strong', node.name, 'node-chip-name'), el('small', '在线 · NodeGet', 'node-chip-meta'));
+        button.append(dot, copy);
+        button.addEventListener('click', () => { $('nodes').value = node.id; updateNode(); });
+        chips.append(button);
+      }
+      section.append(head, chips); box.append(section);
+    }
+    if (!sorted.length) box.append(el('div', '暂无在线探针', 'node-empty'));
+    if ($('nodeSummary')) $('nodeSummary').textContent = sorted.length ? sorted.length + ' 个在线节点 · 自动同步' : '暂无在线节点';
   }
   // Never reveal protected content before bootstrap succeeds; this is also
   // enforced by hidden/inert in the original HTML, before JavaScript executes.
@@ -2308,6 +2629,7 @@ textarea { font-family: var(--mono); }
     nodes = []; shortcuts = [];
     $('nodeName').textContent = '节点'; $('nodes').replaceChildren(new Option('请先解锁', ''));
     $('nodes').disabled = true; $('presets').replaceChildren();
+    drawNodeGroups();
     $('target').value = ''; for (const key of Object.keys(drafts)) delete drafts[key];
     $('nodeNotice').hidden = true; $('nodeNoticeText').textContent = '';
     $('rememberNotice').hidden = true; $('rememberNotice').textContent = '';
@@ -2365,7 +2687,7 @@ textarea { font-family: var(--mono); }
         throw new Error('面板配置格式不正确，未加载节点。');
       if (data.publicMode) clearSession();
       protectedMode = !data.publicMode;
-      nodes = data.nodes.filter((x) => x && typeof x.id === 'string' && typeof x.name === 'string');
+      nodes = data.nodes.filter((x) => x && typeof x.id === 'string' && typeof x.name === 'string').sort(nodeSort);
       restoreInbound();
       if (protectedMode) for (const [peer,value] of ephemeral) {
         if (nodes.some(n=>n.id===peer)) { inbound.set(peer,value); volatileInbound.add(peer); }
@@ -2375,6 +2697,7 @@ textarea { font-family: var(--mono); }
       if (nodes.some((x) => x.id === selectedNode)) $('nodes').value = selectedNode;
       if (!nodes.length) $('nodes').append(new Option('没有在线节点', ''));
       $('nodes').disabled = !nodes.length;
+      drawNodeGroups();
       $('scope').textContent = data.publicMode ? '公开模式 · 仅限预设目标' : '口令模式 · 单目标诊断';
       $('nodeNotice').hidden = nodes.length > 0 && (!selectedNode || nodes.some((x) => x.id === selectedNode));
       $('nodeNoticeText').textContent = !nodes.length ? '当前没有可用的在线节点。' : '链接中的节点不在线，已选择可用节点。';
@@ -2812,8 +3135,7 @@ textarea { font-family: var(--mono); }
     else peerApplied = null;
     stopRun(); mode = key;
     const [label, title, help, caption, placeholder, code] = views[key];
-    const idx = Object.keys(views).indexOf(key);
-    $('modeCode').textContent = String(idx + 1).padStart(2, '0') + ' / ' + code;
+    $('modeCode').textContent = code;
     $('modeTitle').textContent = title; $('modeHelp').textContent = help;
     $('targetLabel').textContent = caption; $('target').placeholder = placeholder;
     $('targetbox').hidden = key === 'carriers'; $('target').required = key !== 'carriers';
@@ -2933,10 +3255,76 @@ textarea { font-family: var(--mono); }
     const wrap = el('span'); const i = knownAsn.indexOf(hop.asn), label = hop.badge?.label;
     const badge = el('span', hop.asn, 'tag' + (i === -1 ? '' : ' c' + i));
     wrap.append(badge);
+    const line = lineBadge(hop);
+    if (line) wrap.append(document.createTextNode(' '), el('span', line, 'line-badge ' + lineTone(line)));
     if (label && label !== hop.asn) wrap.append(document.createTextNode(' '), el('span', label, 'tag' + (i === -1 ? '' : ' c' + i)));
     if (hop.operator && hop.operator !== label && hop.operator !== hop.asn && !(label && label.includes(hop.operator))) wrap.append(document.createTextNode(' ' + hop.operator));
     if (hop.location) wrap.append(el('span', hop.location, 'hop-loc'));
     return wrap;
+  }
+  function lineBadge(hop) {
+    const asn = String(hop?.asn || '').toUpperCase();
+    const text = String(hop?.badge?.label || '') + ' ' + String(hop?.operator || '');
+    if (asn === 'AS4809' || /CN2/i.test(text)) return 'CN2 / AS4809';
+    if (asn === 'AS9929' || /CUII/i.test(text)) return 'CUII 9929';
+    if (asn === 'AS4134' || /163/i.test(text)) return '163 骨干';
+    if (asn === 'AS4837' || /4837|169/i.test(text)) return '联通 4837';
+    if (asn === 'AS58807' || asn === 'AS58453' || /CMI/i.test(text)) return 'CMI';
+    if (asn === 'AS9808' || /CMIN2/i.test(text)) return 'CMIN2';
+    if (asn === 'AS9002' || /RETN/i.test(text)) return 'RETN';
+    if (/NTT/i.test(text)) return 'NTT';
+    if (/PCCW/i.test(text)) return 'PCCW';
+    if (/Arelion|Telia/i.test(text)) return 'Arelion';
+    if (/GTT/i.test(text)) return 'GTT';
+    return '';
+  }
+  function lineTone(label) {
+    if (/CN2|CUII|163|4837|CMI|CMIN2/i.test(label)) return 'domestic';
+    if (/RETN|NTT|PCCW|Arelion|GTT/i.test(label)) return 'transit';
+    return 'neutral';
+  }
+  function traceTopology(out, hops) {
+    const card = el('section', undefined, 'trace-topology-card');
+    const head = el('div', undefined, 'trace-topology-head');
+    head.append(el('div', undefined, 'trace-topology-title')); head.firstChild.append(el('span', '路由拓扑', 'section-kicker'), el('h3', '逐跳路径', 'trace-topology-heading'));
+    head.append(el('span', 'RTT 分档 · 丢包标红', 'trace-topology-note'));
+    const flow = el('div', undefined, 'trace-flow');
+    hops.forEach((hop, index) => {
+      if (index) {
+        const link = el('span', undefined, 'trace-link ' + latencyTier(hop.avgMs));
+        link.append(el('span', Number.isFinite(hop.avgMs) ? ms(hop.avgMs) : '—', 'trace-link-label'));
+        flow.append(link);
+      }
+      const timeout = !hop.ip || !Number.isFinite(hop.avgMs);
+      const node = el('article', undefined, 'trace-node' + (timeout ? ' loss' : ''));
+      const nodeHead = el('div', undefined, 'trace-node-head');
+      nodeHead.append(el('span', '#' + hop.ttl, 'trace-ttl'), el('span', timeout ? 'TIMEOUT' : latencyTier(hop.avgMs).toUpperCase(), 'trace-state ' + (timeout ? 'loss' : latencyTier(hop.avgMs))));
+      const line = lineBadge(hop);
+      const operator = hop.operator || hop.badge?.label || '未知网络';
+      node.append(nodeHead, el('strong', hop.ip || '*', 'trace-ip'), el('span', line || operator, 'trace-operator'));
+      if (hop.location) node.append(el('span', hop.location, 'trace-location'));
+      flow.append(node);
+    });
+    card.append(head, flow); out.append(card);
+  }
+  function traceSummary(hops) {
+    return hops.map((hop) => {
+      const line = lineBadge(hop);
+      return ['#' + hop.ttl, hop.ip || '*', hop.asn || '—', line || hop.operator || '—', Number.isFinite(hop.avgMs) ? ms(hop.avgMs) : 'TIMEOUT'].join('  ');
+    }).join('\\n');
+  }
+  function traceRawSummary(out, hops) {
+    const details = el('details', undefined, 'trace-raw');
+    const summary = el('summary'); summary.append(el('span', '跳点文本输出'), el('span', '展开 / 复制', 'trace-raw-action'));
+    const toolbar = el('div', undefined, 'trace-raw-toolbar');
+    const copy = el('button', '复制摘要', 'secondary'); copy.type = 'button';
+    const pre = el('pre', traceSummary(hops), 'trace-raw-text');
+    copy.addEventListener('click', async () => {
+      try { await navigator.clipboard.writeText(pre.textContent || ''); copy.textContent = '已复制'; setTimeout(() => { copy.textContent = '复制摘要'; }, 1400); }
+      catch { copy.textContent = '请手动选择文本'; }
+    });
+    toolbar.append(el('span', '接口仅返回已解析跳点，以下内容为安全可复制摘要。', 'trace-raw-note'), copy);
+    details.append(summary, toolbar, pre); out.append(details);
   }
   function hopList(out, hops) {
     const max = Math.max(1, ...hops.map((h) => Number.isFinite(h.avgMs) ? h.avgMs : 0));
@@ -2970,7 +3358,14 @@ textarea { font-family: var(--mono); }
         const stats = el('div', undefined, 'carrier-stats');
         const lossTier = r.lossPercent > 0 ? (r.lossPercent >= 50 ? 'bad' : 'warn') : '';
         stats.append(el('span', ms(r.avgMs), 'num ' + latencyTier(r.avgMs)), el('span', num(r.lossPercent, '%') + ' 丢包', 'num ' + lossTier));
-        row.append(stats, el('div', r.target, 'path'), el('div', (r.asns || []).join(' → ') || '未取得', 'path'));
+        const path = el('div', undefined, 'path line-path');
+        if (Array.isArray(r.asns) && r.asns.length) {
+          r.asns.forEach((asn, index) => {
+            if (index) path.append(document.createTextNode(' → '));
+            path.append(el('span', lineBadge({asn}) || asn, 'line-badge ' + lineTone(lineBadge({asn}) || '')));
+          });
+        } else path.textContent = '未取得';
+        row.append(stats, el('div', r.target, 'path'), path);
         if (r.notice) row.append(el('div', r.notice, 'note'));
         list.append(row);
       }
@@ -3032,7 +3427,7 @@ textarea { font-family: var(--mono); }
         const last = hops.filter((h) => Number.isFinite(h.avgMs)).at(-1)?.avgMs;
         metrics(out,[['跳数', hops.length],['有效跳点', reached],['末跳延迟', ms(last), 'lead']]);
         if (!hops.length) addNotes(out,'本次路由没有返回跳点。');
-        else hopList(out, hops);
+        else { traceTopology(out, hops); hopList(out, hops); traceRawSummary(out, hops); }
         if (hops.some((h)=>h.asn === 'AS4809')) out.append(header('AS4809 表示经过 CN2，单个 ASN 不能证明该线路是 GIA。'));
         break;
       }
