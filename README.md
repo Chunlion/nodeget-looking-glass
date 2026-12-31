@@ -6,6 +6,8 @@
 
 [手机端路由追踪预览（合成数据）](docs/screenshots/mobile-route.webp)
 
+本次控制台视觉升级记录见 [变更记录](docs/CHANGELOG.md)。
+
 ## 功能
 
 | 诊断 | 实现 | 降级行为 |
